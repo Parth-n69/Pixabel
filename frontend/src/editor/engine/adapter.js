@@ -31,6 +31,7 @@ export class FabricAdapter {
       renderOnAddRemove: false,
       enableRetinaScaling: true,
       imageSmoothingEnabled: true,
+      uniScaleKey: 'shiftKey',
     });
 
     this._initArtboard(store.getState().document);
@@ -127,8 +128,30 @@ export class FabricAdapter {
   _setupEvents() {
     // Start of a user transform gesture
     this._canvas.on('object:moving', () => this._ensureGesture());
-    this._canvas.on('object:scaling', () => this._ensureGesture());
-    this._canvas.on('object:rotating', () => this._ensureGesture());
+    this._canvas.on('object:scaling', (e) => {
+      this._ensureGesture();
+      const obj = e.target;
+      const evt = e.e;
+      if (evt?.shiftKey && obj) {
+        // Shift while dragging constrains aspect
+        const maxScale = Math.max(Math.abs(obj.scaleX), Math.abs(obj.scaleY));
+        obj.set({
+          scaleX: (obj.scaleX < 0 ? -1 : 1) * maxScale,
+          scaleY: (obj.scaleY < 0 ? -1 : 1) * maxScale,
+        });
+      }
+    });
+    this._canvas.on('object:rotating', (e) => {
+      this._ensureGesture();
+      const obj = e.target;
+      const evt = e.e;
+      if (evt?.shiftKey && obj) {
+        // Shift while rotating snaps to 15 degrees
+        const angle = ((obj.angle % 360) + 360) % 360;
+        const snapped = Math.round(angle / 15) * 15;
+        obj.set({ angle: snapped % 360 });
+      }
+    });
 
     // End of transform — dispatch final state, close gesture
     // Defer state dispatch via rAF so the pointerup interaction paints immediately (< 16ms INP)

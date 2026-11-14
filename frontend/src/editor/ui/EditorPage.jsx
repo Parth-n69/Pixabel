@@ -14,6 +14,8 @@ import { LayersPanel } from './LayersPanel.jsx';
 import { ZoomBar } from './ZoomBar.jsx';
 import { ExportDialog } from './ExportDialog.jsx';
 import { ShortcutsModal } from './ShortcutsModal.jsx';
+import { ImageSizeDialog } from './ImageSizeDialog.jsx';
+import { CanvasSizeDialog } from './CanvasSizeDialog.jsx';
 import './editor.css';
 import './LayersPanel.css';
 import './PropertiesPanel.css';
@@ -48,6 +50,8 @@ export function EditorPage() {
   const [sidebarTab, setSidebarTab] = useState('split');
   const [layerCount, setLayerCount] = useState(0);
   const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
+  const [isImageSizeOpen, setIsImageSizeOpen] = useState(false);
+  const [isCanvasSizeOpen, setIsCanvasSizeOpen] = useState(false);
   const [activeTool, setActiveTool] = useState('move');
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
 
@@ -65,11 +69,27 @@ export function EditorPage() {
   const handleSelectTool = useCallback(
     (tool) => {
       setActiveTool(tool);
-      viewportRef.current?.setTool(tool);
-      announce(tool === 'hand' ? 'Hand tool active' : 'Move tool active');
+      viewportRef.current?.setTool(tool === 'crop' ? 'hand' : tool);
+      announce(
+        tool === 'hand'
+          ? 'Hand tool active'
+          : tool === 'crop'
+          ? 'Crop tool active'
+          : 'Move tool active'
+      );
     },
     [announce]
   );
+
+  const handleResetSize = useCallback(() => {
+    if (!storeRef.current) return;
+    storeRef.current.getState().resetToOriginalSize();
+    const doc = storeRef.current.getState().document;
+    setTimeout(() => {
+      viewportRef.current?.zoomToFit(doc.width, doc.height);
+    }, 50);
+    announce('Reset to original size');
+  }, [announce]);
 
   const handleUndo = useCallback(() => {
     if (storeRef.current?.getState()._undoStack.length > 0) {
@@ -199,7 +219,7 @@ export function EditorPage() {
         return;
       }
 
-      // 6. Tool switching: V for Move tool, H for Hand tool, ? for Help
+      // 6. Tool switching: V for Move tool, H for Hand tool, C for Crop tool, ? for Help
       if (!cmdOrCtrl && !e.altKey) {
         if (key === 'v' || key === 'V') {
           e.preventDefault();
@@ -209,6 +229,11 @@ export function EditorPage() {
         if (key === 'h' || key === 'H') {
           e.preventDefault();
           handleSelectTool('hand');
+          return;
+        }
+        if (key === 'c' || key === 'C') {
+          e.preventDefault();
+          handleSelectTool('crop');
           return;
         }
         if (key === '?') {
@@ -486,6 +511,9 @@ export function EditorPage() {
         assetStore={assetStoreRef.current}
         viewportRef={viewportRef}
         onOpenExport={() => setIsExportOpen(true)}
+        onOpenImageSize={() => setIsImageSizeOpen(true)}
+        onOpenCanvasSize={() => setIsCanvasSizeOpen(true)}
+        onResetSize={handleResetSize}
         activeTool={activeTool}
         onSelectTool={handleSelectTool}
         onOpenShortcuts={() => setIsShortcutsOpen(true)}
@@ -500,6 +528,8 @@ export function EditorPage() {
             assetStore={assetStoreRef.current}
             viewportRef={viewportRef}
             onZoomChange={handleZoomChange}
+            activeTool={activeTool}
+            onSelectTool={handleSelectTool}
           />
 
           <ZoomBar
@@ -624,6 +654,22 @@ export function EditorPage() {
       <ShortcutsModal
         isOpen={isShortcutsOpen}
         onClose={() => setIsShortcutsOpen(false)}
+      />
+
+      {/* ── Image Size Dialog ── */}
+      <ImageSizeDialog
+        isOpen={isImageSizeOpen}
+        onClose={() => setIsImageSizeOpen(false)}
+        store={storeRef.current}
+        viewportRef={viewportRef}
+      />
+
+      {/* ── Canvas Size Dialog ── */}
+      <CanvasSizeDialog
+        isOpen={isCanvasSizeOpen}
+        onClose={() => setIsCanvasSizeOpen(false)}
+        store={storeRef.current}
+        viewportRef={viewportRef}
       />
     </div>
   );

@@ -16,6 +16,9 @@ export function EditorToolbar({
   assetStore,
   viewportRef,
   onOpenExport,
+  onOpenImageSize,
+  onOpenCanvasSize,
+  onResetSize,
   activeTool = 'move',
   onSelectTool,
   onOpenShortcuts,
@@ -138,6 +141,20 @@ export function EditorToolbar({
             <path d="M18 11V6a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v3M14 9V4a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v7M10 11V6a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v8M6 14v-2a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v6a7 7 0 0 0 7 7h4a7 7 0 0 0 7-7v-6a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2" />
           </svg>
         </button>
+        <button
+          type="button"
+          role="radio"
+          aria-checked={activeTool === 'crop'}
+          className={`editor-btn editor-btn--icon ${activeTool === 'crop' ? 'editor-btn--active' : ''}`}
+          onClick={() => onSelectTool?.('crop')}
+          title="Crop tool (C)"
+          aria-label="Crop tool (C)"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="14" height="14">
+            <path d="M6 2v14a2 2 0 0 0 2 2h14" />
+            <path d="M18 22V8a2 2 0 0 0-2-2H2" />
+          </svg>
+        </button>
       </div>
 
       <div className="editor-toolbar__separator" />
@@ -241,6 +258,30 @@ export function EditorToolbar({
         <span className="editor-toolbar__dim" title="Current document dimensions">
           {docSize.width} × {docSize.height}
         </span>
+        <button
+          type="button"
+          className="editor-btn"
+          onClick={onOpenImageSize}
+          title="Scale entire artwork and layers proportionally"
+        >
+          Image Size…
+        </button>
+        <button
+          type="button"
+          className="editor-btn"
+          onClick={onOpenCanvasSize}
+          title="Resize canvas bounds with anchor grid"
+        >
+          Canvas Size…
+        </button>
+        <button
+          type="button"
+          className="editor-btn"
+          onClick={onResetSize}
+          title="Reset canvas size and layers to session start baseline"
+        >
+          Reset Size
+        </button>
       </div>
 
       <div className="editor-toolbar__separator" />

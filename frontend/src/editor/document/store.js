@@ -151,6 +151,19 @@ export function createEditorStore(initialDoc, optionsOrAssetStore = {}) {
         set({ initialSessionDoc: serializeDocument(get().document) });
       },
 
+      /** Reset document size and layer transforms back to session start baseline. */
+      resetToOriginalSize() {
+        const state = get();
+        const initial = state.initialSessionDoc;
+        if (!initial) return;
+        state.dispatch({
+          type: 'resetDocumentSize',
+          width: initial.width,
+          height: initial.height,
+          layers: initial.layers,
+        });
+      },
+
       /** Restore a saved session document, resetting undo/redo stacks. */
       restoreSessionDocument(doc) {
         const migrated = migrate(doc);

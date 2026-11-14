@@ -7,6 +7,7 @@ const SHORTCUT_GROUPS = [
     shortcuts: [
       { keys: ['V'], desc: 'Move / Selection tool' },
       { keys: ['H'], desc: 'Hand tool (click & drag to pan)' },
+      { keys: ['C'], desc: 'Crop tool (Enter to apply, Esc to cancel)' },
       { keys: ['Space', 'Drag'], desc: 'Temporary pan while held' },
       { keys: ['Scroll'], desc: 'Zoom toward cursor' },
     ],

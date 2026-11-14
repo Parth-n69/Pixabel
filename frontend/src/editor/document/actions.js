@@ -187,6 +187,133 @@ export function applyAction(draft, action) {
       break;
     }
 
+    case 'applyCrop':
+    case 'cropDocument': {
+      const cropX = Math.round(action.x || 0);
+      const cropY = Math.round(action.y || 0);
+      let w = Math.round(action.width);
+      let h = Math.round(action.height);
+      const MAX_DIM = 4096;
+      if (w > MAX_DIM || h > MAX_DIM) {
+        const ratio = MAX_DIM / Math.max(w, h);
+        w = Math.round(w * ratio);
+        h = Math.round(h * ratio);
+      }
+      if (w <= 0 || h <= 0) break;
+
+      draft.width = w;
+      draft.height = h;
+
+      // Non-destructive: offset layer coordinates so crop box origin becomes artboard (0,0)
+      for (const layer of draft.layers) {
+        layer.x = Math.round(layer.x - cropX);
+        layer.y = Math.round(layer.y - cropY);
+      }
+      break;
+    }
+
+    case 'resizeImage':
+    case 'scaleDocument': {
+      let newW = Math.round(action.width);
+      let newH = Math.round(action.height);
+      const MAX_DIM = 4096;
+      if (newW > MAX_DIM || newH > MAX_DIM) {
+        const ratio = MAX_DIM / Math.max(newW, newH);
+        newW = Math.round(newW * ratio);
+        newH = Math.round(newH * ratio);
+      }
+      if (newW <= 0 || newH <= 0) break;
+
+      const oldW = draft.width || 1;
+      const oldH = draft.height || 1;
+      const scaleX = newW / oldW;
+      const scaleY = newH / oldH;
+
+      draft.width = newW;
+      draft.height = newH;
+
+      // Scale positions and sizes of all layers proportionally
+      for (const layer of draft.layers) {
+        layer.x = Math.round(layer.x * scaleX);
+        layer.y = Math.round(layer.y * scaleY);
+        layer.scaleX = (layer.scaleX ?? 1) * scaleX;
+        layer.scaleY = (layer.scaleY ?? 1) * scaleY;
+      }
+      break;
+    }
+
+    case 'resizeCanvas':
+    case 'resizeDocumentWithAnchor': {
+      let newW = Math.round(action.width);
+      let newH = Math.round(action.height);
+      const MAX_DIM = 4096;
+      if (newW > MAX_DIM || newH > MAX_DIM) {
+        const ratio = MAX_DIM / Math.max(newW, newH);
+        newW = Math.round(newW * ratio);
+        newH = Math.round(newH * ratio);
+      }
+      if (newW <= 0 || newH <= 0) break;
+
+      const oldW = draft.width || 1;
+      const oldH = draft.height || 1;
+      const dx = newW - oldW;
+      const dy = newH - oldH;
+
+      const anchor = action.anchor || 'middle-center';
+      let hAnchor = 'center';
+      if (anchor.includes('left')) hAnchor = 'left';
+      else if (anchor.includes('right')) hAnchor = 'right';
+
+      let vAnchor = 'center';
+      if (anchor.includes('top')) vAnchor = 'top';
+      else if (anchor.includes('bottom')) vAnchor = 'bottom';
+
+      let offsetX = 0;
+      if (hAnchor === 'center') offsetX = Math.round(dx / 2);
+      else if (hAnchor === 'right') offsetX = dx;
+
+      let offsetY = 0;
+      if (vAnchor === 'center') offsetY = Math.round(dy / 2);
+      else if (vAnchor === 'bottom') offsetY = dy;
+
+      draft.width = newW;
+      draft.height = newH;
+
+      for (const layer of draft.layers) {
+        layer.x = Math.round(layer.x + offsetX);
+        layer.y = Math.round(layer.y + offsetY);
+      }
+      break;
+    }
+
+    case 'resetDocumentSize': {
+      let w = Math.round(action.width || 1920);
+      let h = Math.round(action.height || 1080);
+      const MAX_DIM = 4096;
+      if (w > MAX_DIM || h > MAX_DIM) {
+        const ratio = MAX_DIM / Math.max(w, h);
+        w = Math.round(w * ratio);
+        h = Math.round(h * ratio);
+      }
+      draft.width = w;
+      draft.height = h;
+
+      if (Array.isArray(action.layers)) {
+        const posMap = new Map(action.layers.map((l) => [l.id, l]));
+        for (const layer of draft.layers) {
+          const orig = posMap.get(layer.id);
+          if (orig) {
+            layer.x = orig.x;
+            layer.y = orig.y;
+            layer.scaleX = orig.scaleX;
+            layer.scaleY = orig.scaleY;
+            layer.rotation = orig.rotation;
+          }
+        }
+      }
+      break;
+    }
+
     case 'loadDocument': {
       if (action.document) {
         const doc = migrate(action.document);

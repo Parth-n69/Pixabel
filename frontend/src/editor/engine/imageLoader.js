@@ -111,6 +111,8 @@ export async function loadImageIntoEditor(fileOrBlob, assetStore, store, opts = 
       assetId,
       x,
       y,
+      width,
+      height,
       scaleX: 1,
       scaleY: 1,
     },

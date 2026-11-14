@@ -1,0 +1,81 @@
+/* ============================================================
+   PIXABEL EDITOR — CANVAS SIZE DIALOG
+   Luxury dark theme styling with 3x3 anchor grid
+   ============================================================ */
+
+.anchor-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  width: 140px;
+  height: 140px;
+  margin: 0 auto;
+  background: var(--surface-2);
+  padding: 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+}
+
+.anchor-grid__cell {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: 0.9rem;
+  transition: all 0.15s;
+  padding: 0;
+}
+
+.anchor-grid__cell:hover {
+  background: rgba(212, 175, 55, 0.15);
+  color: var(--gold);
+  border-color: var(--gold);
+}
+
+.anchor-grid__cell--active {
+  background: var(--gold);
+  color: #000;
+  border-color: var(--gold);
+  font-weight: 700;
+  box-shadow: 0 0 10px rgba(212, 175, 55, 0.4);
+}
+
+.anchor-grid__cell:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--gold);
+}
+
+.canvas-size__diff-badge {
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 4px;
+  margin-left: 6px;
+}
+
+.canvas-size__diff-badge--plus {
+  background: rgba(34, 197, 94, 0.15);
+  color: #4ade80;
+}
+
+.canvas-size__diff-badge--minus {
+  background: rgba(239, 68, 68, 0.15);
+  color: #f87171;
+}
+
+.canvas-size__anchor-section {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.canvas-size__anchor-label {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  font-weight: 500;
+}

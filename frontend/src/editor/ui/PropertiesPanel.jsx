@@ -38,6 +38,7 @@ export function PropertiesPanel({ store, assetStore }) {
   const [locked, setLocked] = useState(false);
   const [isComparing, setIsComparing] = useState(false);
   const [isComparingSession, setIsComparingSession] = useState(false);
+  const [aspectLocked, setAspectLocked] = useState(true);
 
   // AI Edit state
   const [aiPrompt, setAiPrompt] = useState('');
@@ -87,6 +88,12 @@ export function PropertiesPanel({ store, assetStore }) {
         if (
           prev &&
           prev.id === l.id &&
+          prev.x === l.x &&
+          prev.y === l.y &&
+          prev.scaleX === l.scaleX &&
+          prev.scaleY === l.scaleY &&
+          prev.width === l.width &&
+          prev.height === l.height &&
           prev.opacity === l.opacity &&
           prev.blendMode === l.blendMode &&
           prev.rotation === l.rotation &&
@@ -101,7 +108,10 @@ export function PropertiesPanel({ store, assetStore }) {
         return {
           id: l.id,
           name: l.name,
+          type: l.type,
           assetId: l.assetId,
+          width: l.width,
+          height: l.height,
           x: l.x,
           y: l.y,
           scaleX: l.scaleX,
@@ -389,6 +399,88 @@ export function PropertiesPanel({ store, assetStore }) {
     });
   };
 
+  // ── Numeric Transform Handlers ───────────────────────────
+
+  const handleXChange = (val) => {
+    if (!layer || locked) return;
+    const num = parseInt(val, 10);
+    if (!isNaN(num)) {
+      dispatch({ type: 'transformLayer', layerId: layer.id, x: num });
+    }
+  };
+
+  const handleYChange = (val) => {
+    if (!layer || locked) return;
+    const num = parseInt(val, 10);
+    if (!isNaN(num)) {
+      dispatch({ type: 'transformLayer', layerId: layer.id, y: num });
+    }
+  };
+
+  const handleWChange = (val, baseW, currentW, currentH, baseH) => {
+    if (!layer || locked) return;
+    const newW = Math.max(1, parseInt(val, 10) || 1);
+    const signX = (layer.scaleX ?? 1) < 0 ? -1 : 1;
+    const newScaleX = signX * (newW / baseW);
+
+    if (aspectLocked && currentW > 0 && currentH > 0) {
+      const ratio = currentW / currentH;
+      const newH = Math.max(1, Math.round(newW / ratio));
+      const signY = (layer.scaleY ?? 1) < 0 ? -1 : 1;
+      const newScaleY = signY * (newH / baseH);
+      dispatch({
+        type: 'transformLayer',
+        layerId: layer.id,
+        scaleX: newScaleX,
+        scaleY: newScaleY,
+      });
+    } else {
+      dispatch({
+        type: 'transformLayer',
+        layerId: layer.id,
+        scaleX: newScaleX,
+      });
+    }
+  };
+
+  const handleHChange = (val, baseW, currentW, currentH, baseH) => {
+    if (!layer || locked) return;
+    const newH = Math.max(1, parseInt(val, 10) || 1);
+    const signY = (layer.scaleY ?? 1) < 0 ? -1 : 1;
+    const newScaleY = signY * (newH / baseH);
+
+    if (aspectLocked && currentW > 0 && currentH > 0) {
+      const ratio = currentW / currentH;
+      const newW = Math.max(1, Math.round(newH * ratio));
+      const signX = (layer.scaleX ?? 1) < 0 ? -1 : 1;
+      const newScaleX = signX * (newW / baseW);
+      dispatch({
+        type: 'transformLayer',
+        layerId: layer.id,
+        scaleX: newScaleX,
+        scaleY: newScaleY,
+      });
+    } else {
+      dispatch({
+        type: 'transformLayer',
+        layerId: layer.id,
+        scaleY: newScaleY,
+      });
+    }
+  };
+
+  const handleRotChange = (val) => {
+    if (!layer || locked) return;
+    const rot = parseInt(val, 10);
+    if (!isNaN(rot)) {
+      dispatch({
+        type: 'transformLayer',
+        layerId: layer.id,
+        rotation: ((rot % 360) + 360) % 360,
+      });
+    }
+  };
+
   // ── Render ──────────────────────────────────────────────
 
   if (!layer) {
@@ -427,6 +519,14 @@ export function PropertiesPanel({ store, assetStore }) {
   const isDisabled = locked;
 
   const formatPct = (val) => (val > 0 ? `+${val}%` : `${val}%`);
+
+  const baseW = layer.width || 1024;
+  const baseH = layer.height || 1024;
+  const currentW = Math.round(baseW * Math.abs(layer.scaleX ?? 1));
+  const currentH = Math.round(baseH * Math.abs(layer.scaleY ?? 1));
+  const currentX = Math.round(layer.x || 0);
+  const currentY = Math.round(layer.y || 0);
+  const currentRot = Math.round(layer.rotation || 0);
 
   return (
     <div className="props-panel" role="region" aria-label="Properties">
@@ -487,9 +587,107 @@ export function PropertiesPanel({ store, assetStore }) {
         </select>
       </div>
 
-      {/* ── Transform buttons ───────────────────────────── */}
+      {/* ── Transform Section ───────────────────────────── */}
       <div className="props-panel__section">
         <span className="props-panel__label">Transform</span>
+
+        {/* Numeric X, Y, W, H, Rotation */}
+        <div className="props-panel__num-grid">
+          <div className="props-panel__num-row">
+            <div className="props-panel__num-field" title="Position X (px)">
+              <span className="props-panel__num-tag">X</span>
+              <input
+                type="number"
+                value={currentX}
+                disabled={isDisabled}
+                onChange={(e) => handleXChange(e.target.value)}
+                className="props-panel__num-input"
+                aria-label="Layer X position"
+              />
+              <span className="props-panel__num-unit">px</span>
+            </div>
+
+            <div className="props-panel__num-field" title="Position Y (px)">
+              <span className="props-panel__num-tag">Y</span>
+              <input
+                type="number"
+                value={currentY}
+                disabled={isDisabled}
+                onChange={(e) => handleYChange(e.target.value)}
+                className="props-panel__num-input"
+                aria-label="Layer Y position"
+              />
+              <span className="props-panel__num-unit">px</span>
+            </div>
+          </div>
+
+          <div className="props-panel__num-row">
+            <div className="props-panel__num-field" title="Width (px)">
+              <span className="props-panel__num-tag">W</span>
+              <input
+                type="number"
+                min="1"
+                value={currentW}
+                disabled={isDisabled}
+                onChange={(e) => handleWChange(e.target.value, baseW, currentW, currentH, baseH)}
+                className="props-panel__num-input"
+                aria-label="Layer width"
+              />
+              <span className="props-panel__num-unit">px</span>
+            </div>
+
+            <button
+              type="button"
+              className={`props-panel__aspect-btn ${aspectLocked ? 'props-panel__aspect-btn--active' : ''}`}
+              onClick={() => setAspectLocked(!aspectLocked)}
+              disabled={isDisabled}
+              title={aspectLocked ? 'Constrain proportions (Locked)' : 'Independent scale (Unlocked)'}
+              aria-label={aspectLocked ? 'Unlock aspect ratio' : 'Lock aspect ratio'}
+            >
+              {aspectLocked ? (
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                </svg>
+              ) : (
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                  <path d="M7 11V7a5 5 0 0 1 9.9-1" />
+                </svg>
+              )}
+            </button>
+
+            <div className="props-panel__num-field" title="Height (px)">
+              <span className="props-panel__num-tag">H</span>
+              <input
+                type="number"
+                min="1"
+                value={currentH}
+                disabled={isDisabled}
+                onChange={(e) => handleHChange(e.target.value, baseW, currentW, currentH, baseH)}
+                className="props-panel__num-input"
+                aria-label="Layer height"
+              />
+              <span className="props-panel__num-unit">px</span>
+            </div>
+          </div>
+
+          <div className="props-panel__num-row">
+            <div className="props-panel__num-field" style={{ flex: '0 0 calc(50% - 4px)' }} title="Rotation angle">
+              <span className="props-panel__num-tag">∠</span>
+              <input
+                type="number"
+                value={currentRot}
+                disabled={isDisabled}
+                onChange={(e) => handleRotChange(e.target.value)}
+                className="props-panel__num-input"
+                aria-label="Layer rotation degrees"
+              />
+              <span className="props-panel__num-unit">°</span>
+            </div>
+          </div>
+        </div>
+
         <div className="props-panel__btn-row">
           <button
             className="editor-btn editor-btn--icon"

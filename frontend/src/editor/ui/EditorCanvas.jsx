@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { FabricAdapter } from '../engine/adapter.js';
 import { ViewportController } from '../engine/viewport.js';
 import { loadImageIntoEditor } from '../engine/imageLoader.js';
+import { CropOverlay } from './CropOverlay.jsx';
 
 const PRESETS = [
   { label: 'Square (1024 × 1024)', width: 1024, height: 1024 },
@@ -14,7 +15,14 @@ const PRESETS = [
  * handles drag & drop and paste onto the canvas, and displays the empty state
  * when no layers are present.
  */
-export function EditorCanvas({ store, assetStore, viewportRef, onZoomChange }) {
+export function EditorCanvas({
+  store,
+  assetStore,
+  viewportRef,
+  onZoomChange,
+  activeTool = 'move',
+  onSelectTool,
+}) {
   const containerRef = useRef(null);
   const fileInputRef = useRef(null);
   const [isDragOver, setIsDragOver] = useState(false);
@@ -225,6 +233,15 @@ export function EditorCanvas({ store, assetStore, viewportRef, onZoomChange }) {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Crop Tool Overlay */}
+      {activeTool === 'crop' && (
+        <CropOverlay
+          store={store}
+          viewportRef={viewportRef}
+          onClose={() => onSelectTool?.('move')}
+        />
       )}
 
       {isComparingSession && (
