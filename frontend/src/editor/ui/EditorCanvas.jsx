@@ -23,12 +23,15 @@ export function EditorCanvas({
   activeTool = 'move',
   activeShapeKind = 'rectangle',
   onSelectTool,
+  brushSettings,
+  zoom = 1,
 }) {
   const containerRef = useRef(null);
   const fileInputRef = useRef(null);
   const adapterRef = useRef(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [isComparingSession, setIsComparingSession] = useState(false);
+  const [cursorPos, setCursorPos] = useState({ x: 0, y: 0, visible: false });
   const [layerCount, setLayerCount] = useState(
     store.getState().document.layers.length
   );
@@ -103,6 +106,31 @@ export function EditorCanvas({
       adapterRef.current.setActiveShapeKind(activeShapeKind);
     }
   }, [activeShapeKind]);
+
+  useEffect(() => {
+    if (adapterRef.current && brushSettings) {
+      adapterRef.current.setBrushSettings(brushSettings);
+    }
+  }, [brushSettings]);
+
+  const handlePointerMove = (e) => {
+    if (activeTool === 'brush' || activeTool === 'eraser') {
+      const rect = containerRef.current?.getBoundingClientRect();
+      if (rect) {
+        setCursorPos({
+          x: e.clientX - rect.left,
+          y: e.clientY - rect.top,
+          visible: true,
+        });
+      }
+    }
+  };
+
+  const handlePointerLeave = () => {
+    if (cursorPos.visible) {
+      setCursorPos((prev) => ({ ...prev, visible: false }));
+    }
+  };
 
   // Handle files (from input, drop, or paste)
   const handleFiles = useCallback(
@@ -187,6 +215,8 @@ export function EditorCanvas({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
+      onPointerMove={handlePointerMove}
+      onPointerLeave={handlePointerLeave}
     >
       <input
         ref={fileInputRef}
@@ -273,6 +303,27 @@ export function EditorCanvas({
             Session Start Baseline (Holding)
           </span>
         </div>
+      )}
+
+      {/* Circle cursor showing real brush/eraser size scaled by zoom */}
+      {(activeTool === 'brush' || activeTool === 'eraser') && cursorPos.visible && (
+        <div
+          className="editor-brush-cursor"
+          style={{
+            position: 'absolute',
+            left: cursorPos.x,
+            top: cursorPos.y,
+            width: Math.max(4, (brushSettings?.size || 20) * (zoom || 1)),
+            height: Math.max(4, (brushSettings?.size || 20) * (zoom || 1)),
+            transform: 'translate(-50%, -50%)',
+            borderRadius: '50%',
+            border: '1px solid rgba(255, 255, 255, 0.95)',
+            boxShadow: '0 0 0 1px rgba(0, 0, 0, 0.75)',
+            pointerEvents: 'none',
+            zIndex: 99,
+          }}
+          aria-hidden="true"
+        />
       )}
     </div>
   );

@@ -56,6 +56,15 @@ export function EditorPage() {
   const [activeTool, setActiveTool] = useState('move');
   const [activeShapeKind, setActiveShapeKind] = useState('rectangle');
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
+  const [paintLayerOffer, setPaintLayerOffer] = useState(null);
+  const [brushSettings, setBrushSettings] = useState({
+    size: 20,
+    hardness: 0.8,
+    opacity: 1,
+    color: '#d4af37',
+    tool: 'brush',
+  });
+  const brushSettingsRef = useRef(brushSettings);
 
   const autosaveTimerRef = useRef(null);
 
@@ -68,16 +77,32 @@ export function EditorPage() {
 
   const handleZoomChange = useCallback((z) => setZoom(z), []);
 
+  const handleUpdateBrushSettings = useCallback((updates) => {
+    setBrushSettings((prev) => {
+      const next = { ...prev, ...updates };
+      brushSettingsRef.current = next;
+      viewportRef.current?.adapter?.setBrushSettings(next);
+      return next;
+    });
+  }, []);
+
   const handleSelectTool = useCallback(
     (tool) => {
       setActiveTool(tool);
       viewportRef.current?.setTool(tool === 'crop' ? 'hand' : tool);
       viewportRef.current?.adapter?.setActiveTool(tool);
+      if (tool === 'brush' || tool === 'eraser') {
+        handleUpdateBrushSettings({ tool });
+      }
       announce(
         tool === 'hand'
           ? 'Hand tool active'
           : tool === 'crop'
           ? 'Crop tool active'
+          : tool === 'brush'
+          ? 'Brush tool active'
+          : tool === 'eraser'
+          ? 'Eraser tool active'
           : tool === 'text'
           ? 'Text tool active'
           : tool === 'shape'
@@ -85,8 +110,58 @@ export function EditorPage() {
           : 'Move tool active'
       );
     },
-    [announce]
+    [announce, handleUpdateBrushSettings]
   );
+
+  const handleCreatePaintLayer = useCallback(
+    (aboveLayerId = null) => {
+      if (!storeRef.current) return;
+      const store = storeRef.current;
+      const doc = store.getState().document;
+
+      const paintCount = doc.layers.filter((l) => l.type === 'paint').length;
+      const name = `Paint Layer ${paintCount + 1}`;
+
+      const newLayer = createDefaultLayer({
+        type: 'paint',
+        name,
+        x: 0,
+        y: 0,
+        width: doc.width,
+        height: doc.height,
+      });
+
+      let targetIndex = doc.layers.length;
+      if (aboveLayerId) {
+        const idx = doc.layers.findIndex((l) => l.id === aboveLayerId);
+        if (idx !== -1) {
+          targetIndex = idx + 1;
+        }
+      }
+
+      store.getState().dispatch({
+        type: 'addLayer',
+        payload: newLayer,
+        index: targetIndex,
+      });
+
+      store.getState().setSelectedLayerId(newLayer.id);
+      handleSelectTool('brush');
+      announce(`Created ${name}`);
+      showToast(`Created ${name}`, 'success');
+    },
+    [handleSelectTool, announce, showToast]
+  );
+
+  useEffect(() => {
+    const handleOfferEvent = (e) => {
+      setPaintLayerOffer({
+        selectedLayer: e.detail?.selectedLayer || null,
+      });
+    };
+    window.addEventListener('pixabel:offer-paint-layer', handleOfferEvent);
+    return () => window.removeEventListener('pixabel:offer-paint-layer', handleOfferEvent);
+  }, []);
 
   const handleSelectShapeKind = useCallback((kind) => {
     setActiveShapeKind(kind);
@@ -231,7 +306,30 @@ export function EditorPage() {
         return;
       }
 
-      // 6. Tool switching: V for Move tool, H for Hand tool, C for Crop tool, ? for Help
+      // 5b. Brush & Eraser Size and Hardness shortcuts: [ / ] and Shift+[ / Shift+]
+      if (!cmdOrCtrl && !e.altKey && (key === '[' || key === ']')) {
+        e.preventDefault();
+        if (e.shiftKey) {
+          const delta = key === ']' ? 0.1 : -0.1;
+          const currentHardness = brushSettingsRef.current?.hardness ?? 0.8;
+          const h = Math.max(0, Math.min(1, Math.round((currentHardness + delta) * 10) / 10));
+          handleUpdateBrushSettings({ hardness: h });
+          announce(`Brush hardness ${Math.round(h * 100)}%`);
+        } else {
+          const curSize = brushSettingsRef.current?.size || 20;
+          let delta = key === ']' ? 5 : -5;
+          if (key === ']' && curSize < 10) delta = 1;
+          else if (key === '[' && curSize <= 10) delta = -1;
+          else if (key === ']' && curSize >= 50) delta = 10;
+          else if (key === '[' && curSize > 50) delta = -10;
+          const s = Math.max(1, Math.min(500, curSize + delta));
+          handleUpdateBrushSettings({ size: s });
+          announce(`Brush size ${s}px`);
+        }
+        return;
+      }
+
+      // 6. Tool switching: V for Move, H for Hand, C for Crop, B for Brush, E for Eraser, T for Text, U for Shape, ? for Help
       if (!cmdOrCtrl && !e.altKey) {
         if (key === 'v' || key === 'V') {
           e.preventDefault();
@@ -246,6 +344,16 @@ export function EditorPage() {
         if (key === 'c' || key === 'C') {
           e.preventDefault();
           handleSelectTool('crop');
+          return;
+        }
+        if (key === 'b' || key === 'B') {
+          e.preventDefault();
+          handleSelectTool('brush');
+          return;
+        }
+        if (key === 'e' || key === 'E') {
+          e.preventDefault();
+          handleSelectTool('eraser');
           return;
         }
         if (key === 't' || key === 'T') {
@@ -316,7 +424,7 @@ export function EditorPage() {
       window.removeEventListener('keydown', handleKeyDown);
       if (nudgeDebounceTimer) clearTimeout(nudgeDebounceTimer);
     };
-  }, [ready, announce, handleSelectTool]);
+  }, [ready, announce, handleSelectTool, handleUpdateBrushSettings]);
 
   // Track layer count for tab badge
   useEffect(() => {
@@ -544,6 +652,9 @@ export function EditorPage() {
         onOpenShortcuts={() => setIsShortcutsOpen(true)}
         onUndo={handleUndo}
         onRedo={handleRedo}
+        brushSettings={brushSettings}
+        onUpdateBrushSettings={handleUpdateBrushSettings}
+        onNewPaintLayer={() => handleCreatePaintLayer()}
       />
 
       <div className="editor-body">
@@ -556,6 +667,8 @@ export function EditorPage() {
             activeTool={activeTool}
             activeShapeKind={activeShapeKind}
             onSelectTool={handleSelectTool}
+            brushSettings={brushSettings}
+            zoom={zoom}
           />
 
           <ZoomBar
@@ -671,6 +784,9 @@ export function EditorPage() {
                 <PropertiesPanel
                   store={storeRef.current}
                   assetStore={assetStoreRef.current}
+                  brushSettings={brushSettings}
+                  onUpdateBrushSettings={handleUpdateBrushSettings}
+                  activeTool={activeTool}
                 />
               </div>
             )}
@@ -685,6 +801,7 @@ export function EditorPage() {
                 <LayersPanel
                   store={storeRef.current}
                   assetStore={assetStoreRef.current}
+                  onNewPaintLayer={() => handleCreatePaintLayer()}
                 />
               </div>
             )}
@@ -722,6 +839,64 @@ export function EditorPage() {
         store={storeRef.current}
         viewportRef={viewportRef}
       />
+
+      {/* ── Offer to create a paint layer modal ── */}
+      {paintLayerOffer && (
+        <div
+          className="shortcuts-modal-overlay"
+          onClick={() => setPaintLayerOffer(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="paint-offer-title"
+        >
+          <div
+            className="shortcuts-modal-card"
+            style={{ maxWidth: '440px' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="shortcuts-modal-header">
+              <h2 id="paint-offer-title" style={{ fontSize: '16px', fontWeight: 600 }}>
+                Create a Paint Layer?
+              </h2>
+              <button
+                type="button"
+                className="editor-btn editor-btn--icon editor-btn--ghost"
+                onClick={() => setPaintLayerOffer(null)}
+                aria-label="Close"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="shortcuts-modal-body" style={{ padding: '16px 20px' }}>
+              <p style={{ color: 'var(--text-secondary, #a1a1aa)', fontSize: '13px', lineHeight: 1.5, margin: 0 }}>
+                {paintLayerOffer.selectedLayer
+                  ? `Brush and Eraser tools only draw on paint layers. Would you like to create a new paint layer above "${paintLayerOffer.selectedLayer.name}"?`
+                  : 'Brush and Eraser tools only draw on paint layers. Would you like to create a new transparent paint layer?'}
+              </p>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '20px' }}>
+                <button
+                  type="button"
+                  className="editor-btn editor-btn--ghost"
+                  onClick={() => setPaintLayerOffer(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="editor-btn editor-btn--gold"
+                  onClick={() => {
+                    const aboveId = paintLayerOffer.selectedLayer?.id || null;
+                    setPaintLayerOffer(null);
+                    handleCreatePaintLayer(aboveId);
+                  }}
+                >
+                  Create Paint Layer
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

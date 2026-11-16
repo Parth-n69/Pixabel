@@ -9,6 +9,8 @@ import { Canvas, FabricImage, IText, Rect, Pattern, Shadow, filters } from 'fabr
 import { createDefaultLayer } from '../document/schema.js';
 import { loadFont, loadDocumentFonts } from './fonts.js';
 import { createFabricShape, getShapeGeometryKey } from './shapes.js';
+import { PaintEngine } from './paintEngine.js';
+import { commitPixelEdit } from '../document/store.js';
 
 export class FabricAdapter {
   /**
@@ -30,6 +32,10 @@ export class FabricAdapter {
     this._isDrawingShape = false;
     this._shapeStartPoint = null;
     this._previewShape = null;
+    this._paintEngine = new PaintEngine();
+    this._paintWorkingCanvases = new Map(); // layerId -> HTMLCanvasElement
+    this._isPainting = false;
+    this._currentPaintLayer = null;
     this._handleWindowKeyDown = null;
 
     this._canvas = new Canvas(canvasEl, {
@@ -193,8 +199,19 @@ export class FabricAdapter {
       });
     });
 
-    // Drawing shapes live preview & drag
+    // Drawing shapes live preview & drag or painting stroke
     this._canvas.on('mouse:move', (e) => {
+      if (this._isPainting && this._currentPaintLayer) {
+        const p = e.scenePoint || this._canvas.getScenePoint(e.e);
+        const lx = Math.round((p.x - this._currentPaintLayer.x) / (this._currentPaintLayer.scaleX || 1));
+        const ly = Math.round((p.y - this._currentPaintLayer.y) / (this._currentPaintLayer.scaleY || 1));
+        const pressure = e.e?.pressure ?? 1;
+
+        this._paintEngine.strokeTo({ x: lx, y: ly, pressure });
+        this._canvas.requestRenderAll();
+        return;
+      }
+
       if (this._isDrawingShape && this._shapeStartPoint) {
         const p = e.scenePoint || this._canvas.getScenePoint(e.e);
         let dx = p.x - this._shapeStartPoint.x;
@@ -249,8 +266,13 @@ export class FabricAdapter {
       }
     });
 
-    // Safety: if mouse up without object:modified, close gesture
+    // Safety: if mouse up without object:modified, close gesture or finish painting/drawing
     this._canvas.on('mouse:up', (e) => {
+      if (this._isPainting && this._currentPaintLayer) {
+        this._finishPaintStroke();
+        return;
+      }
+
       if (this._isDrawingShape) {
         if (this._previewShape) {
           this._canvas.remove(this._previewShape);
@@ -358,8 +380,35 @@ export class FabricAdapter {
       }
     });
 
-    // Click to place text layer when Text tool (T) is active or start shape drag
+    // Click to place text layer when Text tool (T) is active, draw shapes, or paint with brush/eraser
     this._canvas.on('mouse:down', (e) => {
+      if (this._activeTool === 'brush' || this._activeTool === 'eraser') {
+        const selId = this._store.getState().selectedLayerId;
+        const doc = this._store.getState().document;
+        const selLayer = doc.layers.find((l) => l.id === selId);
+
+        if (!selLayer || selLayer.type !== 'paint') {
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new CustomEvent('pixabel:offer-paint-layer', {
+                detail: { selectedLayer: selLayer || null },
+              })
+            );
+          }
+          return;
+        }
+
+        if (selLayer.locked) return;
+
+        const p = e.scenePoint || this._canvas.getScenePoint(e.e);
+        const lx = Math.round((p.x - selLayer.x) / (selLayer.scaleX || 1));
+        const ly = Math.round((p.y - selLayer.y) / (selLayer.scaleY || 1));
+        const pressure = e.e?.pressure ?? (e.e?.pointerType === 'mouse' ? 1 : 0.5);
+
+        this._startPaintStroke(selLayer, lx, ly, pressure);
+        return;
+      }
+
       if (this._activeTool === 'shape') {
         const p = e.scenePoint || this._canvas.getScenePoint(e.e);
         this._isDrawingShape = true;
@@ -449,6 +498,94 @@ export class FabricAdapter {
     }
   }
 
+  // ── Painting operations ──────────────────────────────────
+
+  _startPaintStroke(layer, lx, ly, pressure) {
+    const doc = this._store.getState().document;
+    let canvas = this._paintWorkingCanvases.get(layer.id);
+
+    if (!canvas) {
+      canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, layer.width || doc.width);
+      canvas.height = Math.max(1, layer.height || doc.height);
+
+      if (layer.assetId) {
+        const url = this._assetStore.getUrl(layer.assetId);
+        if (url) {
+          const img = new Image();
+          img.crossOrigin = 'anonymous';
+          img.onload = () => {
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0);
+            const obj = this._objectMap.get(layer.id);
+            if (obj) {
+              obj.setElement(canvas);
+              this._canvas.requestRenderAll();
+            }
+          };
+          img.src = url;
+        }
+      }
+      this._paintWorkingCanvases.set(layer.id, canvas);
+    }
+
+    let obj = this._objectMap.get(layer.id);
+    if (!obj) {
+      obj = new FabricImage(canvas, {
+        originX: 'left',
+        originY: 'top',
+        left: layer.x || 0,
+        top: layer.y || 0,
+        scaleX: layer.scaleX ?? 1,
+        scaleY: layer.scaleY ?? 1,
+        angle: layer.rotation || 0,
+        flipX: Boolean(layer.flipX),
+        flipY: Boolean(layer.flipY),
+        opacity: layer.opacity ?? 1,
+        visible: layer.visible ?? true,
+        selectable: !layer.locked,
+        evented: !layer.locked,
+        objectCaching: false,
+      });
+      obj._layerId = layer.id;
+      obj._isPaint = true;
+      obj._currentAssetId = layer.assetId;
+      this._objectMap.set(layer.id, obj);
+      this._canvas.add(obj);
+    } else {
+      obj.setElement(canvas);
+      obj.objectCaching = false;
+    }
+
+    this._isPainting = true;
+    this._currentPaintLayer = layer;
+    this._paintEngine.startStroke(canvas, { x: lx, y: ly, pressure }, { tool: this._activeTool });
+    this._canvas.requestRenderAll();
+  }
+
+  _finishPaintStroke() {
+    if (!this._isPainting || !this._currentPaintLayer) return;
+
+    const { points } = this._paintEngine.endStroke();
+    this._isPainting = false;
+    const layerId = this._currentPaintLayer.id;
+    const canvas = this._paintWorkingCanvases.get(layerId);
+    this._currentPaintLayer = null;
+
+    if (!points || !points.length || !canvas) return;
+
+    if (typeof canvas.toBlob === 'function') {
+      canvas.toBlob(async (blob) => {
+        if (!blob) return;
+        const { assetId } = commitPixelEdit(this._store, this._assetStore, layerId, blob);
+        const obj = this._objectMap.get(layerId);
+        if (obj) {
+          obj._currentAssetId = assetId;
+        }
+      }, 'image/png');
+    }
+  }
+
   // ── Layer loading ─────────────────────────────────────────
 
   async _loadAllLayers(doc) {
@@ -461,6 +598,57 @@ export class FabricAdapter {
 
   async _ensureLayerObject(layer) {
     if (this._objectMap.has(layer.id) || this._loading.has(layer.id)) return;
+
+    if (layer.type === 'paint') {
+      let canvas = this._paintWorkingCanvases.get(layer.id);
+      if (!canvas) {
+        canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, layer.width || this._store.getState().document.width);
+        canvas.height = Math.max(1, layer.height || this._store.getState().document.height);
+        if (layer.assetId) {
+          const url = this._assetStore.getUrl(layer.assetId);
+          if (url) {
+            const img = new Image();
+            img.crossOrigin = 'anonymous';
+            img.onload = () => {
+              const ctx = canvas.getContext('2d');
+              ctx.drawImage(img, 0, 0);
+              const obj = this._objectMap.get(layer.id);
+              if (obj) {
+                obj.setElement(canvas);
+                this._canvas.requestRenderAll();
+              }
+            };
+            img.src = url;
+          }
+        }
+        this._paintWorkingCanvases.set(layer.id, canvas);
+      }
+
+      const paintObj = new FabricImage(canvas, {
+        originX: 'left',
+        originY: 'top',
+        left: layer.x || 0,
+        top: layer.y || 0,
+        scaleX: layer.scaleX ?? 1,
+        scaleY: layer.scaleY ?? 1,
+        angle: layer.rotation || 0,
+        flipX: Boolean(layer.flipX),
+        flipY: Boolean(layer.flipY),
+        opacity: layer.opacity ?? 1,
+        visible: layer.visible ?? true,
+        selectable: !layer.locked,
+        evented: !layer.locked,
+        objectCaching: false,
+      });
+      paintObj._layerId = layer.id;
+      paintObj._isPaint = true;
+      paintObj._currentAssetId = layer.assetId;
+      this._objectMap.set(layer.id, paintObj);
+      this._canvas.add(paintObj);
+      paintObj.setCoords();
+      return;
+    }
 
     if (layer.type === 'shape') {
       const shapeObj = createFabricShape(layer);
@@ -568,8 +756,8 @@ export class FabricAdapter {
       const layer = doc.layers[i];
       let obj = this._objectMap.get(layer.id);
 
-      // Need to load a new layer image, text, or shape object
-      if (!obj && (layer.assetId || layer.type === 'text' || layer.type === 'shape') && !this._loading.has(layer.id)) {
+      // Need to load a new layer image, text, shape, or paint object
+      if (!obj && (layer.assetId || layer.type === 'text' || layer.type === 'shape' || layer.type === 'paint') && !this._loading.has(layer.id)) {
         this._ensureLayerObject(layer).then(() => {
           this._syncLayers(this._store.getState().document, this._store.getState().comparingLayerId);
         });
@@ -635,6 +823,37 @@ export class FabricAdapter {
         }
       }
 
+      if (obj._isPaint) {
+        // If the layer's assetId changed (e.g. via Undo / Redo or revert)
+        if (obj._currentAssetId !== layer.assetId) {
+          obj._currentAssetId = layer.assetId;
+          const canvas = this._paintWorkingCanvases.get(layer.id);
+          if (canvas) {
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              ctx.clearRect(0, 0, canvas.width, canvas.height);
+              if (layer.assetId) {
+                const url = this._assetStore.getUrl(layer.assetId);
+                if (url) {
+                  const img = new Image();
+                  img.crossOrigin = 'anonymous';
+                  img.onload = () => {
+                    ctx.clearRect(0, 0, canvas.width, canvas.height);
+                    ctx.drawImage(img, 0, 0);
+                    obj.setElement(canvas);
+                    this._canvas.requestRenderAll();
+                  };
+                  img.src = url;
+                }
+              } else {
+                obj.setElement(canvas);
+                this._canvas.requestRenderAll();
+              }
+            }
+          }
+        }
+      }
+
       const scaleFactorX = obj._scaleFactorX || 1;
       const scaleFactorY = obj._scaleFactorY || 1;
 
@@ -658,7 +877,7 @@ export class FabricAdapter {
       obj.setCoords();
 
       // Sync adjustments to Fabric filters (for image layers only)
-      if (!obj._isText && !obj._isShape) {
+      if (!obj._isText && !obj._isShape && !obj._isPaint) {
         const isComparing = comparingLayerId === layer.id;
         const adj = isComparing ? {} : (layer.adjustments || {});
         const adjKey = `${adj.brightness || 0}|${adj.contrast || 0}|${adj.saturation || 0}|${adj.blur || 0}|${Boolean(adj.grayscale)}|${Boolean(adj.sepia)}|${Boolean(adj.invert)}|${isComparing}`;
@@ -738,7 +957,12 @@ export class FabricAdapter {
 
   setActiveTool(tool) {
     this._activeTool = tool;
-    if (tool === 'text') {
+    if (tool === 'brush' || tool === 'eraser') {
+      this._canvas.defaultCursor = 'crosshair';
+      this._canvas.hoverCursor = 'crosshair';
+      this._canvas.setCursor('crosshair');
+      this._paintEngine.setBrush({ tool });
+    } else if (tool === 'text') {
       this._canvas.defaultCursor = 'text';
       this._canvas.hoverCursor = 'text';
       this._canvas.setCursor('text');
@@ -752,6 +976,14 @@ export class FabricAdapter {
       this._canvas.setCursor('default');
     }
     this._canvas.requestRenderAll();
+  }
+
+  setBrushSettings(settings) {
+    this._paintEngine.setBrush(settings);
+  }
+
+  getPaintEngine() {
+    return this._paintEngine;
   }
 
   setActiveShapeKind(kind) {

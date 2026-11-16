@@ -9,7 +9,7 @@ import {
  * LayersPanel — layer list with thumbnails, reorder, rename, visibility,
  * lock, and action buttons.  Top layer first.
  */
-export function LayersPanel({ store, assetStore }) {
+export function LayersPanel({ store, assetStore, onNewPaintLayer }) {
   const [layers, setLayers] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
   const [editingId, setEditingId] = useState(null);
@@ -200,6 +200,11 @@ export function LayersPanel({ store, assetStore }) {
           <button className="editor-btn editor-btn--gold" onClick={handleAddImage}>
             + Add Image
           </button>
+          {onNewPaintLayer && (
+            <button className="editor-btn" onClick={onNewPaintLayer} style={{ marginTop: '8px' }}>
+              + Paint Layer
+            </button>
+          )}
         </div>
       ) : (
         <ul className="layers-panel__list" role="listbox" aria-label="Layer list">
@@ -235,6 +240,20 @@ export function LayersPanel({ store, assetStore }) {
                     <div className="layers-panel__thumb-text" title={`${layer.shapeKind || layer.shape || 'Shape'} Layer`} style={{ color: 'var(--accent-gold, #d4af37)' }}>
                       {layer.shapeKind === 'star' ? '★' : layer.shapeKind === 'ellipse' ? '●' : layer.shapeKind === 'triangle' ? '▲' : layer.shapeKind === 'arrow' ? '➔' : layer.shapeKind === 'sticker' ? '✦' : '■'}
                     </div>
+                  ) : layer.type === 'paint' ? (
+                    getThumbnailUrl(layer) ? (
+                      <img
+                        src={getThumbnailUrl(layer)}
+                        alt=""
+                        draggable={false}
+                        loading="lazy"
+                        decoding="async"
+                      />
+                    ) : (
+                      <div className="layers-panel__thumb-text" title="Paint Layer" style={{ color: 'var(--accent-gold, #d4af37)' }}>
+                        🖌
+                      </div>
+                    )
                   ) : getThumbnailUrl(layer) ? (
                     <img
                       src={getThumbnailUrl(layer)}
@@ -341,6 +360,11 @@ export function LayersPanel({ store, assetStore }) {
         <button className="editor-btn" onClick={handleAddImage} title="Add image">
           + Add
         </button>
+        {onNewPaintLayer && (
+          <button className="editor-btn" onClick={onNewPaintLayer} title="New Paint Layer">
+            + Paint
+          </button>
+        )}
         <button
           className="editor-btn"
           onClick={handleDuplicate}

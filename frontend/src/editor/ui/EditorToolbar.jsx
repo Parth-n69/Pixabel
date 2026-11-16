@@ -94,6 +94,9 @@ export function EditorToolbar({
   onOpenShortcuts,
   onUndo,
   onRedo,
+  brushSettings,
+  onUpdateBrushSettings,
+  onNewPaintLayer,
 }) {
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
@@ -241,6 +244,36 @@ export function EditorToolbar({
         <button
           type="button"
           role="radio"
+          aria-checked={activeTool === 'brush'}
+          className={`editor-btn editor-btn--icon ${activeTool === 'brush' ? 'editor-btn--active' : ''}`}
+          onClick={() => onSelectTool?.('brush')}
+          title="Brush tool (B) — smooth freehand painting on paint layers"
+          aria-label="Brush tool (B)"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="14" height="14">
+            <path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z" />
+            <path d="M17.5 4.5l2 2" />
+            <path d="M9 15c-3 1-5 3.5-5 5.5a2.5 2.5 0 0 0 4.5 1.5c1.5-1.5 2-3.5 2-5" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          role="radio"
+          aria-checked={activeTool === 'eraser'}
+          className={`editor-btn editor-btn--icon ${activeTool === 'eraser' ? 'editor-btn--active' : ''}`}
+          onClick={() => onSelectTool?.('eraser')}
+          title="Eraser tool (E) — erase pixels on paint layers"
+          aria-label="Eraser tool (E)"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="14" height="14">
+            <path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21" />
+            <path d="M22 21H7" />
+            <path d="m5 11 9 9" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          role="radio"
           aria-checked={activeTool === 'text'}
           className={`editor-btn editor-btn--icon ${activeTool === 'text' ? 'editor-btn--active' : ''}`}
           onClick={() => onSelectTool?.('text')}
@@ -325,6 +358,70 @@ export function EditorToolbar({
         </button>
       </div>
 
+      {/* ── Quick Brush / Eraser Bar (When active) ── */}
+      {(activeTool === 'brush' || activeTool === 'eraser') && brushSettings && (
+        <>
+          <div className="editor-toolbar__separator" />
+          <div className="editor-toolbar__group" title="Quick brush adjustments">
+            <span style={{ fontSize: '12px', color: 'var(--text-secondary, #a1a1aa)', fontWeight: 500 }}>
+              {activeTool === 'brush' ? 'Brush' : 'Eraser'}:
+            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+              <span style={{ fontSize: '11px', color: 'var(--text-secondary, #a1a1aa)' }}>Size</span>
+              <input
+                type="range"
+                min="1"
+                max="500"
+                value={brushSettings.size || 20}
+                onChange={(e) => onUpdateBrushSettings?.({ size: Number(e.target.value) })}
+                style={{ width: '65px', accentColor: 'var(--accent-gold, #d4af37)', cursor: 'pointer' }}
+                title={`Brush size: ${brushSettings.size}px ([ and ])`}
+              />
+              <span style={{ fontSize: '11px', minWidth: '24px', fontFamily: 'monospace' }}>
+                {brushSettings.size}
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginLeft: '6px' }}>
+              <span style={{ fontSize: '11px', color: 'var(--text-secondary, #a1a1aa)' }}>Hardness</span>
+              <input
+                type="range"
+                min="0"
+                max="1"
+                step="0.05"
+                value={brushSettings.hardness ?? 0.8}
+                onChange={(e) => onUpdateBrushSettings?.({ hardness: Number(e.target.value) })}
+                style={{ width: '55px', accentColor: 'var(--accent-gold, #d4af37)', cursor: 'pointer' }}
+                title={`Brush hardness: ${Math.round((brushSettings.hardness ?? 0.8) * 100)}% (Shift+[ and Shift+])`}
+              />
+              <span style={{ fontSize: '11px', minWidth: '28px', fontFamily: 'monospace' }}>
+                {Math.round((brushSettings.hardness ?? 0.8) * 100)}%
+              </span>
+            </div>
+
+            {activeTool === 'brush' && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginLeft: '6px' }}>
+                <input
+                  type="color"
+                  value={brushSettings.color || '#d4af37'}
+                  onChange={(e) => onUpdateBrushSettings?.({ color: e.target.value })}
+                  style={{
+                    width: '20px',
+                    height: '20px',
+                    padding: 0,
+                    border: '1px solid rgba(255,255,255,0.3)',
+                    borderRadius: '50%',
+                    background: 'none',
+                    cursor: 'pointer',
+                  }}
+                  title={`Brush Color: ${brushSettings.color}`}
+                />
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
       <div className="editor-toolbar__separator" />
 
       <div className="editor-toolbar__group">
@@ -379,6 +476,19 @@ export function EditorToolbar({
             <line x1="5" y1="12" x2="19" y2="12" />
           </svg>
           <span>Add Image</span>
+        </button>
+        <button
+          type="button"
+          className="editor-btn"
+          onClick={() => onNewPaintLayer?.()}
+          title="Create a transparent paint layer the size of the artboard"
+          aria-label="New Paint Layer"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="14" height="14">
+            <line x1="12" y1="5" x2="12" y2="19" />
+            <line x1="5" y1="12" x2="19" y2="12" />
+          </svg>
+          <span>+ Paint Layer</span>
         </button>
       </div>
 

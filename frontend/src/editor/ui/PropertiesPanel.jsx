@@ -35,7 +35,13 @@ const AI_EDIT_PRESETS = [
  * PropertiesPanel — shows opacity, blend mode, transforms, adjustments,
  * and AI Edit (SDXL Lightning img2img) for the currently selected layer.
  */
-export function PropertiesPanel({ store, assetStore }) {
+export function PropertiesPanel({
+  store,
+  assetStore,
+  brushSettings,
+  onUpdateBrushSettings,
+  activeTool,
+}) {
   const [layer, setLayer] = useState(null);
   const [locked, setLocked] = useState(false);
   const [isComparing, setIsComparing] = useState(false);
@@ -1451,6 +1457,123 @@ export function PropertiesPanel({ store, assetStore }) {
         </>
       )}
 
+      {/* ── Paint Layer: Brush & Eraser Tools ───────────────── */}
+      {(layer.type === 'paint' || activeTool === 'brush' || activeTool === 'eraser') && brushSettings && (
+        <div className="props-panel__section">
+          <div className="props-panel__sec-header">
+            <span className="props-panel__label" style={{ marginBottom: 0 }}>
+              Brush & Painting
+            </span>
+            <span className="props-panel__badge" style={{ textTransform: 'capitalize', fontSize: '11px', color: 'var(--accent-gold)' }}>
+              {brushSettings.tool === 'eraser' ? 'Eraser' : 'Brush'}
+            </span>
+          </div>
+
+          {/* Tool mode toggle */}
+          <div className="props-panel__btn-row" style={{ marginTop: '8px' }}>
+            <button
+              type="button"
+              className={`editor-btn ${brushSettings.tool !== 'eraser' ? 'editor-btn--active' : ''}`}
+              onClick={() => onUpdateBrushSettings?.({ tool: 'brush' })}
+              title="Brush mode (B)"
+            >
+              🖌 Brush
+            </button>
+            <button
+              type="button"
+              className={`editor-btn ${brushSettings.tool === 'eraser' ? 'editor-btn--active' : ''}`}
+              onClick={() => onUpdateBrushSettings?.({ tool: 'eraser' })}
+              title="Eraser mode (E)"
+            >
+              ⌫ Eraser
+            </button>
+          </div>
+
+          {/* Brush Size */}
+          <div className="props-panel__adj-item" style={{ marginTop: '10px' }}>
+            <div className="props-panel__adj-title-row">
+              <label className="props-panel__adj-label" htmlFor="pp-brush-size">
+                Size
+              </label>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                <span className="props-panel__pct">{brushSettings.size}px</span>
+                <span style={{ fontSize: '10px', color: 'var(--text-secondary)' }}>([ / ])</span>
+              </div>
+            </div>
+            <input
+              id="pp-brush-size"
+              type="range"
+              min="1"
+              max="500"
+              step="1"
+              value={brushSettings.size}
+              onChange={(e) => onUpdateBrushSettings?.({ size: parseInt(e.target.value, 10) })}
+              className="props-panel__slider"
+              aria-label="Brush size"
+            />
+          </div>
+
+          {/* Brush Hardness */}
+          <div className="props-panel__adj-item">
+            <div className="props-panel__adj-title-row">
+              <label className="props-panel__adj-label" htmlFor="pp-brush-hardness">
+                Hardness
+              </label>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                <span className="props-panel__pct">{Math.round((brushSettings.hardness ?? 0.8) * 100)}%</span>
+                <span style={{ fontSize: '10px', color: 'var(--text-secondary)' }}>(Shift+[ / ])</span>
+              </div>
+            </div>
+            <input
+              id="pp-brush-hardness"
+              type="range"
+              min="0"
+              max="1"
+              step="0.05"
+              value={brushSettings.hardness ?? 0.8}
+              onChange={(e) => onUpdateBrushSettings?.({ hardness: parseFloat(e.target.value) })}
+              className="props-panel__slider"
+              aria-label="Brush hardness"
+            />
+          </div>
+
+          {/* Brush Opacity */}
+          <div className="props-panel__adj-item">
+            <div className="props-panel__adj-title-row">
+              <label className="props-panel__adj-label" htmlFor="pp-brush-opacity">
+                Flow / Opacity
+              </label>
+              <span className="props-panel__pct">{Math.round((brushSettings.opacity ?? 1) * 100)}%</span>
+            </div>
+            <input
+              id="pp-brush-opacity"
+              type="range"
+              min="0.01"
+              max="1"
+              step="0.01"
+              value={brushSettings.opacity ?? 1}
+              onChange={(e) => onUpdateBrushSettings?.({ opacity: parseFloat(e.target.value) })}
+              className="props-panel__slider"
+              aria-label="Brush flow opacity"
+            />
+          </div>
+
+          {/* Brush Color (only when tool is brush) */}
+          {brushSettings.tool !== 'eraser' && (
+            <div style={{ marginTop: '10px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
+                <span className="props-panel__adj-label">Brush Color</span>
+              </div>
+              <ColorPicker
+                value={brushSettings.color || '#d4af37'}
+                label="Brush Color"
+                onChange={(color) => onUpdateBrushSettings?.({ color })}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
       {/* ── Opacity ─────────────────────────────────────── */}
       <div className="props-panel__section">
         <label className="props-panel__label" htmlFor="pp-opacity">
@@ -1680,7 +1803,7 @@ export function PropertiesPanel({ store, assetStore }) {
       </div>
 
       {/* ── Adjustments Section ─────────────────────────── */}
-      {layer.type !== 'text' && layer.type !== 'shape' && (
+      {layer.type !== 'text' && layer.type !== 'shape' && layer.type !== 'paint' && (
         <div className="props-panel__section">
           <div className="props-panel__sec-header">
             <span className="props-panel__label" style={{ marginBottom: 0 }}>
@@ -1853,7 +1976,7 @@ export function PropertiesPanel({ store, assetStore }) {
       )}
 
       {/* ── AI Edit Section ─────────────────────────────── */}
-      {layer.type !== 'text' && layer.type !== 'shape' && (
+      {layer.type !== 'text' && layer.type !== 'shape' && layer.type !== 'paint' && (
         <div className="props-panel__section">
           <div className="props-panel__sec-header">
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
