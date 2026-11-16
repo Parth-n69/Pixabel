@@ -231,6 +231,10 @@ export function LayersPanel({ store, assetStore }) {
                     <div className="layers-panel__thumb-text" title="Text Layer">
                       T
                     </div>
+                  ) : layer.type === 'shape' ? (
+                    <div className="layers-panel__thumb-text" title={`${layer.shapeKind || layer.shape || 'Shape'} Layer`} style={{ color: 'var(--accent-gold, #d4af37)' }}>
+                      {layer.shapeKind === 'star' ? '★' : layer.shapeKind === 'ellipse' ? '●' : layer.shapeKind === 'triangle' ? '▲' : layer.shapeKind === 'arrow' ? '➔' : layer.shapeKind === 'sticker' ? '✦' : '■'}
+                    </div>
                   ) : getThumbnailUrl(layer) ? (
                     <img
                       src={getThumbnailUrl(layer)}

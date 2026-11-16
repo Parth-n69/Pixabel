@@ -4,6 +4,7 @@
  */
 import { createLayerId } from '../document/schema.js';
 import { loadFont, loadDocumentFonts } from './fonts.js';
+import { drawShapeLayerToCtx } from './shapes.js';
 
 /**
  * Check if an image exceeds maxDimension (4096px).
@@ -314,6 +315,10 @@ export async function drawLayerToCtx(ctx, layer, assetStore) {
     drawTextLayerToCtx(ctx, layer);
     return;
   }
+  if (layer.type === 'shape') {
+    drawShapeLayerToCtx(ctx, layer);
+    return;
+  }
   const url = assetStore ? assetStore.getUrl(layer.assetId) : null;
   if (!url) return;
   return new Promise((resolve) => {
@@ -379,6 +384,17 @@ export async function getLayerDataUrl(layer, assetStore) {
     canvas.height = Math.max(1, Math.ceil(lines.length * lineHeight + (layer.strokeWidth || 0) * 2 + 40));
     const ctx = canvas.getContext('2d');
     drawTextLayerToCtx(ctx, { ...layer, x: 20, y: 20 });
+    return canvas.toDataURL('image/png');
+  }
+  if (layer.type === 'shape') {
+    const canvas = document.createElement('canvas');
+    const w = Math.max(1, Math.ceil(layer.width || 100));
+    const h = Math.max(1, Math.ceil(layer.height || 100));
+    const pad = Math.ceil((layer.strokeWidth || 0) + 10);
+    canvas.width = w + pad * 2;
+    canvas.height = h + pad * 2;
+    const ctx = canvas.getContext('2d');
+    drawShapeLayerToCtx(ctx, { ...layer, x: pad, y: pad });
     return canvas.toDataURL('image/png');
   }
   if (!layer.assetId) throw new Error('No layer asset');

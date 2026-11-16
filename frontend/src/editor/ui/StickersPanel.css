@@ -1,0 +1,193 @@
+.stickers-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 14px;
+  box-sizing: border-box;
+  background: var(--bg-surface, #1e1e24);
+  color: var(--text-primary, #ffffff);
+  user-select: none;
+  overflow: hidden;
+}
+
+.stickers-panel__header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.stickers-panel__title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--accent-gold, #d4af37);
+}
+
+.stickers-panel__count {
+  font-size: 11px;
+  color: var(--text-muted, #8e8e93);
+}
+
+.stickers-panel__search-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.stickers-panel__search-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 28px 0 10px;
+  background: var(--bg-card, #26262e);
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+  border-radius: 6px;
+  color: var(--text-primary, #ffffff);
+  font-size: 12px;
+  box-sizing: border-box;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.stickers-panel__search-input:focus {
+  border-color: var(--accent-gold, #d4af37);
+}
+
+.stickers-panel__search-clear {
+  position: absolute;
+  right: 8px;
+  background: none;
+  border: none;
+  color: var(--text-muted, #8e8e93);
+  font-size: 16px;
+  cursor: pointer;
+  padding: 0;
+  line-height: 1;
+}
+
+.stickers-panel__categories {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+  margin-bottom: 10px;
+  scrollbar-width: thin;
+}
+
+.stickers-panel__categories::-webkit-scrollbar {
+  height: 4px;
+}
+
+.stickers-panel__categories::-webkit-scrollbar-thumb {
+  background: var(--border-subtle, rgba(255, 255, 255, 0.15));
+  border-radius: 2px;
+}
+
+.stickers-panel__cat-btn {
+  flex: none;
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 500;
+  background: var(--bg-card, #26262e);
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+  border-radius: 12px;
+  color: var(--text-secondary, #b0b0b8);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.stickers-panel__cat-btn:hover {
+  border-color: var(--accent-gold, #d4af37);
+  color: var(--text-primary, #ffffff);
+}
+
+.stickers-panel__cat-btn--active {
+  background: rgba(212, 175, 55, 0.15);
+  border-color: var(--accent-gold, #d4af37);
+  color: var(--accent-gold, #d4af37);
+  font-weight: 600;
+}
+
+.stickers-panel__grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+  overflow-y: auto;
+  flex: 1;
+  padding-right: 4px;
+}
+
+.stickers-panel__grid::-webkit-scrollbar {
+  width: 5px;
+}
+
+.stickers-panel__grid::-webkit-scrollbar-thumb {
+  background: var(--border-subtle, rgba(255, 255, 255, 0.15));
+  border-radius: 3px;
+}
+
+.stickers-panel__item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 8px;
+  background: var(--bg-card, #26262e);
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.06));
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.18s ease;
+  box-sizing: border-box;
+}
+
+.stickers-panel__item:hover {
+  background: #2e2e38;
+  border-color: rgba(212, 175, 55, 0.5);
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+
+.stickers-panel__item:active {
+  transform: translateY(0);
+}
+
+.stickers-panel__preview {
+  width: 52px;
+  height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 8px;
+}
+
+.stickers-panel__svg {
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.4));
+  transition: transform 0.18s ease;
+}
+
+.stickers-panel__item:hover .stickers-panel__svg {
+  transform: scale(1.08);
+}
+
+.stickers-panel__item-name {
+  font-size: 11px;
+  color: var(--text-secondary, #b0b0b8);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  width: 100%;
+}
+
+.stickers-panel__empty {
+  grid-column: 1 / -1;
+  text-align: center;
+  color: var(--text-muted, #8e8e93);
+  font-size: 12px;
+  padding: 30px 0;
+}

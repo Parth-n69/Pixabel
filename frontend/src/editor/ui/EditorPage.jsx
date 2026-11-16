@@ -16,6 +16,7 @@ import { ExportDialog } from './ExportDialog.jsx';
 import { ShortcutsModal } from './ShortcutsModal.jsx';
 import { ImageSizeDialog } from './ImageSizeDialog.jsx';
 import { CanvasSizeDialog } from './CanvasSizeDialog.jsx';
+import { StickersPanel } from './StickersPanel.jsx';
 import './editor.css';
 import './LayersPanel.css';
 import './PropertiesPanel.css';
@@ -53,6 +54,7 @@ export function EditorPage() {
   const [isImageSizeOpen, setIsImageSizeOpen] = useState(false);
   const [isCanvasSizeOpen, setIsCanvasSizeOpen] = useState(false);
   const [activeTool, setActiveTool] = useState('move');
+  const [activeShapeKind, setActiveShapeKind] = useState('rectangle');
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
 
   const autosaveTimerRef = useRef(null);
@@ -70,6 +72,7 @@ export function EditorPage() {
     (tool) => {
       setActiveTool(tool);
       viewportRef.current?.setTool(tool === 'crop' ? 'hand' : tool);
+      viewportRef.current?.adapter?.setActiveTool(tool);
       announce(
         tool === 'hand'
           ? 'Hand tool active'
@@ -77,11 +80,18 @@ export function EditorPage() {
           ? 'Crop tool active'
           : tool === 'text'
           ? 'Text tool active'
+          : tool === 'shape'
+          ? 'Shape tool active'
           : 'Move tool active'
       );
     },
     [announce]
   );
+
+  const handleSelectShapeKind = useCallback((kind) => {
+    setActiveShapeKind(kind);
+    viewportRef.current?.adapter?.setActiveShapeKind(kind);
+  }, []);
 
   const handleResetSize = useCallback(() => {
     if (!storeRef.current) return;
@@ -241,6 +251,11 @@ export function EditorPage() {
         if (key === 't' || key === 'T') {
           e.preventDefault();
           handleSelectTool('text');
+          return;
+        }
+        if (key === 'u' || key === 'U') {
+          e.preventDefault();
+          handleSelectTool('shape');
           return;
         }
         if (key === '?') {
@@ -522,7 +537,10 @@ export function EditorPage() {
         onOpenCanvasSize={() => setIsCanvasSizeOpen(true)}
         onResetSize={handleResetSize}
         activeTool={activeTool}
+        activeShapeKind={activeShapeKind}
         onSelectTool={handleSelectTool}
+        onSelectShapeKind={handleSelectShapeKind}
+        onOpenStickers={() => setSidebarTab('stickers')}
         onOpenShortcuts={() => setIsShortcutsOpen(true)}
         onUndo={handleUndo}
         onRedo={handleRedo}
@@ -536,6 +554,7 @@ export function EditorPage() {
             viewportRef={viewportRef}
             onZoomChange={handleZoomChange}
             activeTool={activeTool}
+            activeShapeKind={activeShapeKind}
             onSelectTool={handleSelectTool}
           />
 
@@ -613,10 +632,35 @@ export function EditorPage() {
                 </svg>
                 <span>Split</span>
               </button>
+              <button
+                type="button"
+                role="tab"
+                id="tab-stickers"
+                aria-selected={sidebarTab === 'stickers'}
+                aria-controls="panel-stickers"
+                className={`editor-sidebar-tab ${sidebarTab === 'stickers' ? 'editor-sidebar-tab--active' : ''}`}
+                onClick={() => setSidebarTab('stickers')}
+                title="Stickers panel"
+              >
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
+                </svg>
+                <span>Stickers</span>
+              </button>
             </div>
           </div>
 
           <div className="editor-sidebar-content">
+            {sidebarTab === 'stickers' && (
+              <div
+                id="panel-stickers"
+                role="tabpanel"
+                aria-labelledby="tab-stickers"
+                className="editor-sidebar-pane editor-sidebar-pane--full"
+              >
+                <StickersPanel store={storeRef.current} />
+              </div>
+            )}
             {(sidebarTab === 'properties' || sidebarTab === 'split') && (
               <div
                 id="panel-properties"

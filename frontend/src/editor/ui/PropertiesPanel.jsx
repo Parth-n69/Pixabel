@@ -103,6 +103,22 @@ export function PropertiesPanel({ store, assetStore }) {
             prev.strokeWidth === l.strokeWidth &&
             JSON.stringify(prev.shadow) === JSON.stringify(l.shadow));
 
+        const shapeEqual =
+          l.type !== 'shape' ||
+          (prev &&
+            prev.shape === l.shape &&
+            prev.shapeKind === l.shapeKind &&
+            prev.fill === l.fill &&
+            prev.stroke === l.stroke &&
+            prev.strokeWidth === l.strokeWidth &&
+            prev.cornerRadius === l.cornerRadius &&
+            prev.points === l.points &&
+            prev.sides === l.sides &&
+            prev.innerRatio === l.innerRatio &&
+            prev.arrowhead === l.arrowhead &&
+            prev.svgPath === l.svgPath &&
+            prev.stickerId === l.stickerId);
+
         if (
           prev &&
           prev.id === l.id &&
@@ -120,7 +136,8 @@ export function PropertiesPanel({ store, assetStore }) {
           prev.locked === l.locked &&
           prev.name === l.name &&
           adjEqual &&
-          textEqual
+          textEqual &&
+          shapeEqual
         ) {
           return prev;
         }
@@ -141,6 +158,16 @@ export function PropertiesPanel({ store, assetStore }) {
           stroke: l.stroke,
           strokeWidth: l.strokeWidth,
           shadow: l.shadow ? { ...l.shadow } : null,
+          shape: l.shape,
+          shapeKind: l.shapeKind,
+          cornerRadius: l.cornerRadius,
+          points: l.points,
+          sides: l.sides,
+          innerRatio: l.innerRatio,
+          arrowhead: l.arrowhead,
+          svgPath: l.svgPath,
+          viewBox: l.viewBox,
+          stickerId: l.stickerId,
           width: l.width,
           height: l.height,
           x: l.x,
@@ -1104,6 +1131,326 @@ export function PropertiesPanel({ store, assetStore }) {
         </>
       )}
 
+      {/* ── Shape & Sticker Layer: Style & Geometry ─────────── */}
+      {layer.type === 'shape' && (
+        <>
+          {/* Header & Shape Kind */}
+          <div className="props-panel__section">
+            <div className="props-panel__sec-header">
+              <span className="props-panel__label" style={{ marginBottom: 0 }}>
+                {layer.shapeKind === 'sticker' ? 'Sticker Properties' : 'Shape Geometry'}
+              </span>
+              <span className="props-panel__badge" style={{ textTransform: 'capitalize', fontSize: '11px', color: 'var(--accent-gold)' }}>
+                {layer.shapeKind || layer.shape || 'Rectangle'}
+              </span>
+            </div>
+
+            {/* Shape-specific Geometry Controls */}
+            {layer.shapeKind === 'rectangle' && (
+              <div className="props-panel__adj-item" style={{ marginTop: '10px' }}>
+                <div className="props-panel__adj-title-row">
+                  <label className="props-panel__adj-label" htmlFor="pp-corner-radius">
+                    Corner Radius
+                  </label>
+                  <span className="props-panel__pct">{layer.cornerRadius || 0}px</span>
+                </div>
+                <input
+                  id="pp-corner-radius"
+                  type="range"
+                  min="0"
+                  max="100"
+                  step="1"
+                  value={layer.cornerRadius || 0}
+                  disabled={isDisabled}
+                  className="props-panel__slider"
+                  onPointerDown={handleSliderPointerDown}
+                  onPointerUp={handleSliderPointerUp}
+                  onChange={(e) => {
+                    dispatch({
+                      type: 'updateLayer',
+                      layerId: layer.id,
+                      properties: { cornerRadius: parseInt(e.target.value, 10) },
+                    });
+                  }}
+                  aria-label="Corner radius"
+                />
+              </div>
+            )}
+
+            {layer.shapeKind === 'star' && (
+              <>
+                <div className="props-panel__adj-item" style={{ marginTop: '10px' }}>
+                  <div className="props-panel__adj-title-row">
+                    <label className="props-panel__adj-label" htmlFor="pp-star-points">
+                      Points
+                    </label>
+                    <span className="props-panel__pct">{layer.points || 5}</span>
+                  </div>
+                  <input
+                    id="pp-star-points"
+                    type="range"
+                    min="3"
+                    max="16"
+                    step="1"
+                    value={layer.points || 5}
+                    disabled={isDisabled}
+                    className="props-panel__slider"
+                    onPointerDown={handleSliderPointerDown}
+                    onPointerUp={handleSliderPointerUp}
+                    onChange={(e) => {
+                      const pts = parseInt(e.target.value, 10);
+                      dispatch({
+                        type: 'updateLayer',
+                        layerId: layer.id,
+                        properties: { points: pts, sides: pts },
+                      });
+                    }}
+                    aria-label="Star points"
+                  />
+                </div>
+
+                <div className="props-panel__adj-item" style={{ marginTop: '8px' }}>
+                  <div className="props-panel__adj-title-row">
+                    <label className="props-panel__adj-label" htmlFor="pp-star-ratio">
+                      Inner Radius Ratio
+                    </label>
+                    <span className="props-panel__pct">{Math.round((layer.innerRatio ?? 0.4) * 100)}%</span>
+                  </div>
+                  <input
+                    id="pp-star-ratio"
+                    type="range"
+                    min="0.1"
+                    max="0.9"
+                    step="0.05"
+                    value={layer.innerRatio ?? 0.4}
+                    disabled={isDisabled}
+                    className="props-panel__slider"
+                    onPointerDown={handleSliderPointerDown}
+                    onPointerUp={handleSliderPointerUp}
+                    onChange={(e) => {
+                      dispatch({
+                        type: 'updateLayer',
+                        layerId: layer.id,
+                        properties: { innerRatio: parseFloat(e.target.value) },
+                      });
+                    }}
+                    aria-label="Star inner radius ratio"
+                  />
+                </div>
+              </>
+            )}
+
+            {layer.shapeKind === 'polygon' && (
+              <div className="props-panel__adj-item" style={{ marginTop: '10px' }}>
+                <div className="props-panel__adj-title-row">
+                  <label className="props-panel__adj-label" htmlFor="pp-polygon-sides">
+                    Sides
+                  </label>
+                  <span className="props-panel__pct">{layer.sides || layer.points || 5}</span>
+                </div>
+                <input
+                  id="pp-polygon-sides"
+                  type="range"
+                  min="3"
+                  max="16"
+                  step="1"
+                  value={layer.sides || layer.points || 5}
+                  disabled={isDisabled}
+                  className="props-panel__slider"
+                  onPointerDown={handleSliderPointerDown}
+                  onPointerUp={handleSliderPointerUp}
+                  onChange={(e) => {
+                    const s = parseInt(e.target.value, 10);
+                    dispatch({
+                      type: 'updateLayer',
+                      layerId: layer.id,
+                      properties: { sides: s, points: s },
+                    });
+                  }}
+                  aria-label="Polygon sides"
+                />
+              </div>
+            )}
+
+            {layer.shapeKind === 'arrow' && (
+              <div className="props-panel__adj-item" style={{ marginTop: '10px' }}>
+                <div className="props-panel__adj-title-row">
+                  <label className="props-panel__adj-label">Arrowhead</label>
+                </div>
+                <div className="props-panel__btn-group" style={{ marginTop: '6px' }}>
+                  {['end', 'start', 'both', 'none'].map((head) => (
+                    <button
+                      key={head}
+                      type="button"
+                      className={`editor-btn props-panel__format-btn ${
+                        (layer.arrowhead || 'end') === head ? 'editor-btn--active' : ''
+                      }`}
+                      style={{ textTransform: 'capitalize', fontSize: '12px', flex: 1 }}
+                      disabled={isDisabled}
+                      onClick={() => {
+                        dispatch({
+                          type: 'updateLayer',
+                          layerId: layer.id,
+                          properties: { arrowhead: head },
+                        });
+                      }}
+                    >
+                      {head}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Fill Section (Solid / None) */}
+          {layer.shapeKind !== 'line' && (
+            <div className="props-panel__section">
+              <div className="props-panel__sec-header">
+                <span className="props-panel__label" style={{ marginBottom: 0 }}>Fill</span>
+                <div className="props-panel__btn-group">
+                  <button
+                    type="button"
+                    className={`editor-btn props-panel__tiny-btn ${
+                      layer.fill && layer.fill !== 'none' && layer.fill !== 'transparent'
+                        ? 'editor-btn--active'
+                        : ''
+                    }`}
+                    disabled={isDisabled}
+                    onClick={() => {
+                      dispatch({
+                        type: 'updateLayer',
+                        layerId: layer.id,
+                        properties: { fill: layer.fill && layer.fill !== 'none' && layer.fill !== 'transparent' ? layer.fill : '#d4af37' },
+                      });
+                    }}
+                  >
+                    Solid
+                  </button>
+                  <button
+                    type="button"
+                    className={`editor-btn props-panel__tiny-btn ${
+                      !layer.fill || layer.fill === 'none' || layer.fill === 'transparent'
+                        ? 'editor-btn--active'
+                        : ''
+                    }`}
+                    disabled={isDisabled}
+                    onClick={() => {
+                      dispatch({
+                        type: 'updateLayer',
+                        layerId: layer.id,
+                        properties: { fill: 'transparent' },
+                      });
+                    }}
+                  >
+                    None
+                  </button>
+                </div>
+              </div>
+
+              {layer.fill && layer.fill !== 'none' && layer.fill !== 'transparent' && (
+                <div style={{ marginTop: '8px' }}>
+                  <ColorPicker
+                    value={layer.fill || '#d4af37'}
+                    disabled={isDisabled}
+                    label="Fill Color"
+                    onGestureStart={handleSliderPointerDown}
+                    onGestureEnd={handleSliderPointerUp}
+                    onChange={(color) => {
+                      dispatch({
+                        type: 'updateLayer',
+                        layerId: layer.id,
+                        properties: { fill: color },
+                      });
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Stroke Section */}
+          <div className="props-panel__section">
+            <div className="props-panel__sec-header">
+              <span className="props-panel__label" style={{ marginBottom: 0 }}>Stroke</span>
+              <button
+                type="button"
+                className={`editor-btn props-panel__tiny-btn ${layer.strokeWidth > 0 ? 'editor-btn--active' : ''}`}
+                disabled={isDisabled}
+                onClick={() => {
+                  if (layer.strokeWidth > 0) {
+                    dispatch({
+                      type: 'updateLayer',
+                      layerId: layer.id,
+                      properties: { strokeWidth: 0, stroke: null },
+                    });
+                  } else {
+                    dispatch({
+                      type: 'updateLayer',
+                      layerId: layer.id,
+                      properties: { strokeWidth: 2, stroke: layer.stroke || '#000000' },
+                    });
+                  }
+                }}
+              >
+                {layer.strokeWidth > 0 ? 'Remove' : '+ Add'}
+              </button>
+            </div>
+
+            {layer.strokeWidth > 0 && (
+              <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <span className="props-panel__adj-label">Stroke Color</span>
+                  <ColorPicker
+                    value={layer.stroke || '#000000'}
+                    disabled={isDisabled}
+                    label="Stroke Color"
+                    onGestureStart={handleSliderPointerDown}
+                    onGestureEnd={handleSliderPointerUp}
+                    onChange={(color) => {
+                      dispatch({
+                        type: 'updateLayer',
+                        layerId: layer.id,
+                        properties: { stroke: color },
+                      });
+                    }}
+                  />
+                </div>
+
+                <div className="props-panel__adj-item">
+                  <div className="props-panel__adj-title-row">
+                    <label className="props-panel__adj-label" htmlFor="pp-shape-stroke-width">
+                      Width
+                    </label>
+                    <span className="props-panel__pct">{layer.strokeWidth}px</span>
+                  </div>
+                  <input
+                    id="pp-shape-stroke-width"
+                    type="range"
+                    min="1"
+                    max="40"
+                    step="1"
+                    value={layer.strokeWidth || 1}
+                    disabled={isDisabled}
+                    className="props-panel__slider"
+                    onPointerDown={handleSliderPointerDown}
+                    onPointerUp={handleSliderPointerUp}
+                    onChange={(e) => {
+                      dispatch({
+                        type: 'updateLayer',
+                        layerId: layer.id,
+                        properties: { strokeWidth: parseInt(e.target.value, 10) },
+                      });
+                    }}
+                    aria-label="Stroke width"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
       {/* ── Opacity ─────────────────────────────────────── */}
       <div className="props-panel__section">
         <label className="props-panel__label" htmlFor="pp-opacity">
@@ -1333,7 +1680,7 @@ export function PropertiesPanel({ store, assetStore }) {
       </div>
 
       {/* ── Adjustments Section ─────────────────────────── */}
-      {layer.type !== 'text' && (
+      {layer.type !== 'text' && layer.type !== 'shape' && (
         <div className="props-panel__section">
           <div className="props-panel__sec-header">
             <span className="props-panel__label" style={{ marginBottom: 0 }}>
@@ -1506,7 +1853,7 @@ export function PropertiesPanel({ store, assetStore }) {
       )}
 
       {/* ── AI Edit Section ─────────────────────────────── */}
-      {layer.type !== 'text' && (
+      {layer.type !== 'text' && layer.type !== 'shape' && (
         <div className="props-panel__section">
           <div className="props-panel__sec-header">
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>

@@ -67,7 +67,7 @@ export const DEFAULT_TEXT_LAYER = Object.freeze({
 export const DEFAULT_SHAPE_LAYER = Object.freeze({
   type: 'shape',
   name: 'Shape',
-  shape: 'rectangle',     // 'rectangle' | 'ellipse' | 'circle' | 'triangle' | 'star' | 'polygon' | 'line' | 'arrow'
+  shape: 'rectangle', // 'rectangle' | 'ellipse' | 'circle' | 'triangle' | 'star' | 'polygon' | 'line' | 'arrow' | 'sticker'
   shapeKind: 'rectangle', // alias for shape kind
   width: 200,
   height: 200,
@@ -75,9 +75,13 @@ export const DEFAULT_SHAPE_LAYER = Object.freeze({
   stroke: '#000000',
   strokeWidth: 0,
   cornerRadius: 0,
-  points: 5,              // points / sides
+  points: 5, // star points / polygon sides
   sides: 5,
-  arrowhead: 'none',      // 'none' | 'start' | 'end' | 'both'
+  innerRatio: 0.4, // star inner radius ratio
+  arrowhead: 'end', // 'none' | 'start' | 'end' | 'both'
+  svgPath: '', // custom SVG path for stickers or custom shapes
+  viewBox: '0 0 100 100',
+  stickerId: null,
 });
 
 export const DEFAULT_PAINT_LAYER = Object.freeze({
@@ -152,7 +156,11 @@ export function createDefaultLayer(overrides = {}) {
     const pts = overrides.points ?? overrides.sides ?? layer.points ?? 5;
     layer.points = pts;
     layer.sides = pts;
-    layer.arrowhead = overrides.arrowhead ?? layer.arrowhead ?? 'none';
+    layer.innerRatio = overrides.innerRatio ?? layer.innerRatio ?? 0.4;
+    layer.arrowhead = overrides.arrowhead ?? layer.arrowhead ?? 'end';
+    layer.svgPath = overrides.svgPath ?? layer.svgPath ?? '';
+    layer.viewBox = overrides.viewBox ?? layer.viewBox ?? '0 0 100 100';
+    layer.stickerId = overrides.stickerId ?? layer.stickerId ?? null;
   }
 
   // Reserved fields check

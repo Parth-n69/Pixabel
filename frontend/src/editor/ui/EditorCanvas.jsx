@@ -21,6 +21,7 @@ export function EditorCanvas({
   viewportRef,
   onZoomChange,
   activeTool = 'move',
+  activeShapeKind = 'rectangle',
   onSelectTool,
 }) {
   const containerRef = useRef(null);
@@ -64,8 +65,10 @@ export function EditorCanvas({
     adapterRef.current = adapter;
     adapter.resize(rect.width, rect.height);
     adapter.setActiveTool(activeTool);
+    adapter.setActiveShapeKind(activeShapeKind);
 
     const viewport = new ViewportController(adapter.canvas, onZoomChange);
+    viewport.adapter = adapter;
     if (viewportRef) viewportRef.current = viewport;
 
     const doc = store.getState().document;
@@ -94,6 +97,12 @@ export function EditorCanvas({
       adapterRef.current.setActiveTool(activeTool);
     }
   }, [activeTool]);
+
+  useEffect(() => {
+    if (adapterRef.current) {
+      adapterRef.current.setActiveShapeKind(activeShapeKind);
+    }
+  }, [activeShapeKind]);
 
   // Handle files (from input, drop, or paste)
   const handleFiles = useCallback(

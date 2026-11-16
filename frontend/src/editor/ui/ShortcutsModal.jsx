@@ -9,6 +9,7 @@ const SHORTCUT_GROUPS = [
       { keys: ['H'], desc: 'Hand tool (click & drag to pan)' },
       { keys: ['C'], desc: 'Crop tool (Enter to apply, Esc to cancel)' },
       { keys: ['T'], desc: 'Text tool (click to place, double-click to edit, Esc to finish)' },
+      { keys: ['U'], desc: 'Shape tool (drag to draw, Shift constrains proportions)' },
       { keys: ['Space', 'Drag'], desc: 'Temporary pan while held' },
       { keys: ['Scroll'], desc: 'Zoom toward cursor' },
     ],
