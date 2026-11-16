@@ -11,6 +11,9 @@ export function applyAction(draft, action) {
   switch (action.type) {
     case 'addLayer': {
       const layer = createDefaultLayer(action.payload);
+      if (layer.type === 'text' && (!action.payload || action.payload.name === undefined)) {
+        layer.name = layer.text || 'Text';
+      }
       const index = action.index ?? draft.layers.length;
       draft.layers.splice(index, 0, layer);
       break;
@@ -98,6 +101,9 @@ export function applyAction(draft, action) {
       const layer = requireLayer(draft, action.layerId);
       const props = action.properties || action.payload || {};
       Object.assign(layer, props);
+      if (layer.type === 'text' && props.text !== undefined && props.name === undefined) {
+        layer.name = props.text.trim() || 'Text';
+      }
       if (layer.type === 'shape' && (props.shape || props.shapeKind)) {
         const kind = props.shape || props.shapeKind;
         layer.shape = kind;

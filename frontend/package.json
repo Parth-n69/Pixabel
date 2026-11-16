@@ -11,6 +11,14 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@fontsource/bebas-neue": "^5.3.0",
+    "@fontsource/cormorant-garamond": "^5.3.0",
+    "@fontsource/inter": "^5.3.0",
+    "@fontsource/lobster": "^5.3.0",
+    "@fontsource/montserrat": "^5.3.0",
+    "@fontsource/oswald": "^5.3.0",
+    "@fontsource/playfair-display": "^5.3.0",
+    "@fontsource/roboto-mono": "^5.3.0",
     "@supabase/supabase-js": "^2.117.3",
     "fabric": "^7.4.0",
     "immer": "^11.2.9",

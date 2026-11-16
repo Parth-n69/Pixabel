@@ -1,0 +1,238 @@
+/* ============================================================
+   PIXABEL EDITOR — SHARED COLOR PICKER
+   Luxury dark theme styling with swatches & recent colors
+   ============================================================ */
+
+.color-picker-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.color-picker-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--surface-2, #26262c);
+  border: 1px solid var(--border, #33333d);
+  border-radius: var(--radius-sm, 6px);
+  padding: 4px 8px;
+  cursor: pointer;
+  color: var(--text, #f4f4f6);
+  font-size: 0.8rem;
+  font-weight: 500;
+  transition: all 0.15s;
+  user-select: none;
+}
+
+.color-picker-trigger:hover:not(:disabled) {
+  border-color: var(--gold, #d4af37);
+  background: rgba(212, 175, 55, 0.08);
+}
+
+.color-picker-trigger:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--gold, #d4af37);
+}
+
+.color-picker-trigger:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.color-picker-swatch {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.2);
+  position: relative;
+  overflow: hidden;
+  flex-shrink: 0;
+  background-image: linear-gradient(45deg, #1e1e23 25%, transparent 25%),
+                    linear-gradient(-45deg, #1e1e23 25%, transparent 25%),
+                    linear-gradient(45deg, transparent 75%, #1e1e23 75%),
+                    linear-gradient(-45deg, transparent 75%, #1e1e23 75%);
+  background-size: 8px 8px;
+  background-position: 0 0, 0 4px, 4px -4px, -4px 0px;
+}
+
+.color-picker-swatch__color {
+  position: absolute;
+  inset: 0;
+}
+
+.color-picker-label {
+  font-variant-numeric: tabular-nums;
+  font-family: monospace;
+  font-size: 0.78rem;
+  letter-spacing: 0.02em;
+}
+
+/* ── Popover Panel ───────────────────────────────────────── */
+.color-picker-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 1000;
+  width: 230px;
+  background: var(--surface, #1e1e23);
+  border: 1px solid var(--border-strong, #3a3a44);
+  border-radius: var(--radius, 8px);
+  padding: 12px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6), 0 0 16px rgba(212, 175, 55, 0.1);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  animation: colorPopoverFade 0.15s ease-out;
+}
+
+@keyframes colorPopoverFade {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.color-picker-native-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.color-picker-native {
+  -webkit-appearance: none;
+  border: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  cursor: pointer;
+  background: transparent;
+  padding: 0;
+}
+
+.color-picker-native::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.color-picker-native::-webkit-color-swatch {
+  border: 1px solid var(--border-strong, #3a3a44);
+  border-radius: 6px;
+}
+
+.color-picker-hex-wrap {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  background: var(--surface-2, #26262c);
+  border: 1px solid var(--border, #33333d);
+  border-radius: var(--radius-sm, 6px);
+  padding: 4px 8px;
+}
+
+.color-picker-hex-wrap:focus-within {
+  border-color: var(--gold, #d4af37);
+}
+
+.color-picker-hex-prefix {
+  font-size: 0.78rem;
+  color: var(--text-muted, #9e9ea7);
+  margin-right: 2px;
+}
+
+.color-picker-hex-input {
+  width: 100%;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--text, #f4f4f6);
+  font-family: monospace;
+  font-size: 0.8rem;
+  text-transform: uppercase;
+}
+
+/* ── Alpha Slider ────────────────────────────────────────── */
+.color-picker-alpha-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.color-picker-alpha-header {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted, #9e9ea7);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.color-picker-alpha-slider {
+  width: 100%;
+  height: 6px;
+  -webkit-appearance: none;
+  appearance: none;
+  background: linear-gradient(to right, transparent, var(--gold, #d4af37));
+  border-radius: 3px;
+  outline: none;
+  cursor: pointer;
+}
+
+.color-picker-alpha-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid var(--gold, #d4af37);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+  cursor: pointer;
+}
+
+/* ── Swatches Grid ───────────────────────────────────────── */
+.color-picker-section-title {
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--text-muted, #9e9ea7);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 4px;
+}
+
+.color-picker-swatches-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 6px;
+}
+
+.color-picker-swatch-item {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  cursor: pointer;
+  padding: 0;
+  position: relative;
+  transition: transform 0.1s, border-color 0.1s;
+}
+
+.color-picker-swatch-item:hover {
+  transform: scale(1.15);
+  border-color: #fff;
+  z-index: 2;
+}
+
+.color-picker-swatch-item:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--gold, #d4af37);
+}
+
+.color-picker-swatch-item--active {
+  border-color: var(--gold, #d4af37);
+  box-shadow: 0 0 0 2px var(--gold, #d4af37);
+}

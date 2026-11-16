@@ -53,7 +53,7 @@ export class ViewportController {
   }
 
   setTool(tool) {
-    this._tool = tool === 'hand' ? 'hand' : 'move';
+    this._tool = tool === 'hand' ? 'hand' : tool === 'text' ? 'text' : 'move';
     if (this._tool === 'hand') {
       this._canvas.defaultCursor = 'grab';
       this._canvas.hoverCursor = 'grab';
@@ -70,10 +70,24 @@ export class ViewportController {
       if (this._canvas.getActiveObject()) {
         this._canvas.discardActiveObject();
       }
+    } else if (this._tool === 'text') {
+      this._canvas.defaultCursor = 'text';
+      this._canvas.hoverCursor = 'text';
+      this._canvas.setCursor('text');
+      this._canvas.selection = false;
+      this._canvas.forEachObject((obj) => {
+        if (obj._savedSelectable !== undefined) {
+          obj.selectable = obj._savedSelectable;
+          obj.evented = obj._savedEvented;
+          delete obj._savedSelectable;
+          delete obj._savedEvented;
+        }
+      });
     } else {
       this._canvas.defaultCursor = 'default';
       this._canvas.hoverCursor = 'move';
       this._canvas.setCursor('default');
+      this._canvas.selection = false;
       this._canvas.forEachObject((obj) => {
         if (obj._savedSelectable !== undefined) {
           obj.selectable = obj._savedSelectable;

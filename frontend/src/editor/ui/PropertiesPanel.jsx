@@ -2,6 +2,8 @@ import { useEffect, useState, useRef, useCallback } from 'react';
 import { DEFAULT_ADJUSTMENTS, createLayerId } from '../document/schema.js';
 import { editImage } from '../../lib/api.js';
 import { getLayerDataUrl } from '../engine/imageLoader.js';
+import { AVAILABLE_FONTS, loadFont } from '../engine/fonts.js';
+import { ColorPicker } from './ColorPicker.jsx';
 
 const BLEND_MODES = [
   'normal',
@@ -85,6 +87,22 @@ export function PropertiesPanel({ store, assetStore }) {
           prevAdj.sepia === adj.sepia &&
           prevAdj.invert === adj.invert;
 
+        const textEqual =
+          l.type !== 'text' ||
+          (prev &&
+            prev.text === l.text &&
+            prev.fontFamily === l.fontFamily &&
+            prev.fontSize === l.fontSize &&
+            prev.fontWeight === l.fontWeight &&
+            prev.fontStyle === l.fontStyle &&
+            prev.fill === l.fill &&
+            prev.align === l.align &&
+            prev.lineHeight === l.lineHeight &&
+            prev.letterSpacing === l.letterSpacing &&
+            prev.stroke === l.stroke &&
+            prev.strokeWidth === l.strokeWidth &&
+            JSON.stringify(prev.shadow) === JSON.stringify(l.shadow));
+
         if (
           prev &&
           prev.id === l.id &&
@@ -101,7 +119,8 @@ export function PropertiesPanel({ store, assetStore }) {
           prev.flipY === l.flipY &&
           prev.locked === l.locked &&
           prev.name === l.name &&
-          adjEqual
+          adjEqual &&
+          textEqual
         ) {
           return prev;
         }
@@ -110,6 +129,18 @@ export function PropertiesPanel({ store, assetStore }) {
           name: l.name,
           type: l.type,
           assetId: l.assetId,
+          text: l.text,
+          fontFamily: l.fontFamily,
+          fontSize: l.fontSize,
+          fontWeight: l.fontWeight,
+          fontStyle: l.fontStyle,
+          fill: l.fill,
+          align: l.align,
+          lineHeight: l.lineHeight,
+          letterSpacing: l.letterSpacing,
+          stroke: l.stroke,
+          strokeWidth: l.strokeWidth,
+          shadow: l.shadow ? { ...l.shadow } : null,
           width: l.width,
           height: l.height,
           x: l.x,
@@ -175,7 +206,7 @@ export function PropertiesPanel({ store, assetStore }) {
       gestureActiveRef.current = false;
       store.getState().endGesture();
     }
-  }, [dispatch, layer]);
+  }, [dispatch, layer, store]);
 
   // Global pointerup so releasing outside control always closes gesture cleanly
   useEffect(() => {
@@ -540,9 +571,538 @@ export function PropertiesPanel({ store, assetStore }) {
           Layer
         </label>
         <span className="props-panel__value" id="pp-layer-name" title={layer.name}>
-          {layer.name}
+          {layer.type === 'text' ? (layer.text || layer.name || 'Text') : layer.name}
         </span>
       </div>
+
+      {/* ── Text Layer: Content & Typography ─────────────── */}
+      {layer.type === 'text' && (
+        <>
+          {/* Text Content */}
+          <div className="props-panel__section">
+            <label className="props-panel__label" htmlFor="pp-text-input">
+              Text Content
+            </label>
+            <textarea
+              id="pp-text-input"
+              className="props-panel__textarea"
+              rows={2}
+              value={layer.text ?? ''}
+              disabled={isDisabled}
+              onChange={(e) => {
+                dispatch({
+                  type: 'updateLayer',
+                  layerId: layer.id,
+                  properties: { text: e.target.value },
+                });
+              }}
+              placeholder="Enter text…"
+            />
+          </div>
+
+          {/* Typography */}
+          <div className="props-panel__section">
+            <span className="props-panel__label">Typography</span>
+
+            {/* Font Family (8 bundled @fontsource fonts) */}
+            <div className="props-panel__adj-item">
+              <label className="props-panel__adj-label" htmlFor="pp-font-family">
+                Font Family
+              </label>
+              <select
+                id="pp-font-family"
+                className="editor-select props-panel__select"
+                value={layer.fontFamily || 'Inter'}
+                disabled={isDisabled}
+                onChange={async (e) => {
+                  const newFont = e.target.value;
+                  await loadFont(newFont, layer.fontWeight, layer.fontStyle);
+                  dispatch({
+                    type: 'updateLayer',
+                    layerId: layer.id,
+                    properties: { fontFamily: newFont },
+                  });
+                }}
+              >
+                {AVAILABLE_FONTS.map((f) => (
+                  <option key={f.id} value={f.id} style={{ fontFamily: f.id }}>
+                    {f.name} ({f.category})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Font Size */}
+            <div className="props-panel__adj-item" style={{ marginTop: '8px' }}>
+              <div className="props-panel__adj-title-row">
+                <label className="props-panel__adj-label" htmlFor="pp-font-size">
+                  Font Size
+                </label>
+                <span className="props-panel__pct">{layer.fontSize || 48}px</span>
+              </div>
+              <div className="props-panel__row">
+                <input
+                  id="pp-font-size"
+                  type="range"
+                  min="8"
+                  max="200"
+                  step="1"
+                  value={layer.fontSize || 48}
+                  disabled={isDisabled}
+                  className="props-panel__slider"
+                  onPointerDown={handleSliderPointerDown}
+                  onChange={(e) => {
+                    dispatch({
+                      type: 'updateLayer',
+                      layerId: layer.id,
+                      properties: { fontSize: parseInt(e.target.value, 10) },
+                    });
+                  }}
+                  aria-label="Font size slider"
+                />
+                <input
+                  type="number"
+                  min="1"
+                  max="500"
+                  value={layer.fontSize || 48}
+                  disabled={isDisabled}
+                  onChange={(e) => {
+                    const sz = Math.max(1, parseInt(e.target.value, 10) || 1);
+                    dispatch({
+                      type: 'updateLayer',
+                      layerId: layer.id,
+                      properties: { fontSize: sz },
+                    });
+                  }}
+                  className="props-panel__num-input"
+                  style={{ width: '56px', flex: 'none' }}
+                  aria-label="Font size numeric"
+                />
+              </div>
+            </div>
+
+            {/* Bold, Italic & Alignment Buttons */}
+            <div className="props-panel__format-row" style={{ marginTop: '10px' }}>
+              <div className="props-panel__btn-group">
+                <button
+                  type="button"
+                  className={`editor-btn editor-btn--icon props-panel__format-btn ${
+                    layer.fontWeight === 'bold' ? 'editor-btn--active' : ''
+                  }`}
+                  title="Bold"
+                  aria-label="Bold text"
+                  aria-pressed={layer.fontWeight === 'bold'}
+                  disabled={isDisabled}
+                  onClick={async () => {
+                    const nextWeight = layer.fontWeight === 'bold' ? 'normal' : 'bold';
+                    await loadFont(layer.fontFamily, nextWeight, layer.fontStyle);
+                    dispatch({
+                      type: 'updateLayer',
+                      layerId: layer.id,
+                      properties: { fontWeight: nextWeight },
+                    });
+                  }}
+                >
+                  <strong>B</strong>
+                </button>
+                <button
+                  type="button"
+                  className={`editor-btn editor-btn--icon props-panel__format-btn ${
+                    layer.fontStyle === 'italic' ? 'editor-btn--active' : ''
+                  }`}
+                  title="Italic"
+                  aria-label="Italic text"
+                  aria-pressed={layer.fontStyle === 'italic'}
+                  disabled={isDisabled}
+                  onClick={async () => {
+                    const nextStyle = layer.fontStyle === 'italic' ? 'normal' : 'italic';
+                    await loadFont(layer.fontFamily, layer.fontWeight, nextStyle);
+                    dispatch({
+                      type: 'updateLayer',
+                      layerId: layer.id,
+                      properties: { fontStyle: nextStyle },
+                    });
+                  }}
+                >
+                  <em>I</em>
+                </button>
+              </div>
+
+              <div className="props-panel__btn-group">
+                <button
+                  type="button"
+                  className={`editor-btn editor-btn--icon props-panel__format-btn ${
+                    (!layer.align || layer.align === 'left') ? 'editor-btn--active' : ''
+                  }`}
+                  title="Align Left"
+                  aria-label="Align text left"
+                  aria-pressed={!layer.align || layer.align === 'left'}
+                  disabled={isDisabled}
+                  onClick={() => {
+                    dispatch({
+                      type: 'updateLayer',
+                      layerId: layer.id,
+                      properties: { align: 'left' },
+                    });
+                  }}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <line x1="3" y1="6" x2="21" y2="6" />
+                    <line x1="3" y1="12" x2="15" y2="12" />
+                    <line x1="3" y1="18" x2="18" y2="18" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  className={`editor-btn editor-btn--icon props-panel__format-btn ${
+                    layer.align === 'center' ? 'editor-btn--active' : ''
+                  }`}
+                  title="Align Center"
+                  aria-label="Align text center"
+                  aria-pressed={layer.align === 'center'}
+                  disabled={isDisabled}
+                  onClick={() => {
+                    dispatch({
+                      type: 'updateLayer',
+                      layerId: layer.id,
+                      properties: { align: 'center' },
+                    });
+                  }}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <line x1="3" y1="6" x2="21" y2="6" />
+                    <line x1="6" y1="12" x2="18" y2="12" />
+                    <line x1="4" y1="18" x2="20" y2="18" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  className={`editor-btn editor-btn--icon props-panel__format-btn ${
+                    layer.align === 'right' ? 'editor-btn--active' : ''
+                  }`}
+                  title="Align Right"
+                  aria-label="Align text right"
+                  aria-pressed={layer.align === 'right'}
+                  disabled={isDisabled}
+                  onClick={() => {
+                    dispatch({
+                      type: 'updateLayer',
+                      layerId: layer.id,
+                      properties: { align: 'right' },
+                    });
+                  }}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <line x1="3" y1="6" x2="21" y2="6" />
+                    <line x1="9" y1="12" x2="21" y2="12" />
+                    <line x1="6" y1="18" x2="21" y2="18" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            {/* Line Height */}
+            <div className="props-panel__adj-item" style={{ marginTop: '10px' }}>
+              <div className="props-panel__adj-title-row">
+                <label className="props-panel__adj-label" htmlFor="pp-line-height">
+                  Line Height
+                </label>
+                <span className="props-panel__pct">{layer.lineHeight || 1.2}</span>
+              </div>
+              <input
+                id="pp-line-height"
+                type="range"
+                min="0.8"
+                max="2.5"
+                step="0.05"
+                value={layer.lineHeight || 1.2}
+                disabled={isDisabled}
+                className="props-panel__slider"
+                onPointerDown={handleSliderPointerDown}
+                onChange={(e) => {
+                  dispatch({
+                    type: 'updateLayer',
+                    layerId: layer.id,
+                    properties: { lineHeight: parseFloat(e.target.value) },
+                  });
+                }}
+                aria-label="Line height"
+              />
+            </div>
+
+            {/* Letter Spacing */}
+            <div className="props-panel__adj-item" style={{ marginTop: '8px' }}>
+              <div className="props-panel__adj-title-row">
+                <label className="props-panel__adj-label" htmlFor="pp-letter-spacing">
+                  Letter Spacing
+                </label>
+                <span className="props-panel__pct">{layer.letterSpacing || 0}px</span>
+              </div>
+              <input
+                id="pp-letter-spacing"
+                type="range"
+                min="-2"
+                max="20"
+                step="1"
+                value={layer.letterSpacing || 0}
+                disabled={isDisabled}
+                className="props-panel__slider"
+                onPointerDown={handleSliderPointerDown}
+                onChange={(e) => {
+                  dispatch({
+                    type: 'updateLayer',
+                    layerId: layer.id,
+                    properties: { letterSpacing: parseInt(e.target.value, 10) },
+                  });
+                }}
+                aria-label="Letter spacing"
+              />
+            </div>
+          </div>
+
+          {/* Text Color (Fill) */}
+          <div className="props-panel__section">
+            <label className="props-panel__label">Text Color</label>
+            <ColorPicker
+              value={layer.fill || '#FFFFFF'}
+              disabled={isDisabled}
+              label="Text Color"
+              onGestureStart={handleSliderPointerDown}
+              onGestureEnd={handleSliderPointerUp}
+              onChange={(color) => {
+                dispatch({
+                  type: 'updateLayer',
+                  layerId: layer.id,
+                  properties: { fill: color },
+                });
+              }}
+            />
+          </div>
+
+          {/* Stroke (Outline) */}
+          <div className="props-panel__section">
+            <div className="props-panel__sec-header">
+              <span className="props-panel__label" style={{ marginBottom: 0 }}>Stroke</span>
+              <button
+                type="button"
+                className={`editor-btn props-panel__tiny-btn ${layer.strokeWidth > 0 ? 'editor-btn--active' : ''}`}
+                disabled={isDisabled}
+                onClick={() => {
+                  if (layer.strokeWidth > 0) {
+                    dispatch({
+                      type: 'updateLayer',
+                      layerId: layer.id,
+                      properties: { strokeWidth: 0, stroke: null },
+                    });
+                  } else {
+                    dispatch({
+                      type: 'updateLayer',
+                      layerId: layer.id,
+                      properties: { strokeWidth: 2, stroke: layer.stroke || '#000000' },
+                    });
+                  }
+                }}
+              >
+                {layer.strokeWidth > 0 ? 'Remove' : '+ Add'}
+              </button>
+            </div>
+
+            {layer.strokeWidth > 0 && (
+              <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <span className="props-panel__adj-label">Stroke Color</span>
+                  <ColorPicker
+                    value={layer.stroke || '#000000'}
+                    disabled={isDisabled}
+                    label="Stroke Color"
+                    onGestureStart={handleSliderPointerDown}
+                    onGestureEnd={handleSliderPointerUp}
+                    onChange={(color) => {
+                      dispatch({
+                        type: 'updateLayer',
+                        layerId: layer.id,
+                        properties: { stroke: color },
+                      });
+                    }}
+                  />
+                </div>
+
+                <div className="props-panel__adj-item">
+                  <div className="props-panel__adj-title-row">
+                    <label className="props-panel__adj-label" htmlFor="pp-stroke-width">
+                      Stroke Width
+                    </label>
+                    <span className="props-panel__pct">{layer.strokeWidth}px</span>
+                  </div>
+                  <input
+                    id="pp-stroke-width"
+                    type="range"
+                    min="1"
+                    max="20"
+                    step="1"
+                    value={layer.strokeWidth}
+                    disabled={isDisabled}
+                    className="props-panel__slider"
+                    onPointerDown={handleSliderPointerDown}
+                    onChange={(e) => {
+                      dispatch({
+                        type: 'updateLayer',
+                        layerId: layer.id,
+                        properties: { strokeWidth: parseInt(e.target.value, 10) },
+                      });
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Shadow */}
+          <div className="props-panel__section">
+            <div className="props-panel__sec-header">
+              <span className="props-panel__label" style={{ marginBottom: 0 }}>Shadow</span>
+              <button
+                type="button"
+                className={`editor-btn props-panel__tiny-btn ${layer.shadow ? 'editor-btn--active' : ''}`}
+                disabled={isDisabled}
+                onClick={() => {
+                  if (layer.shadow) {
+                    dispatch({
+                      type: 'updateLayer',
+                      layerId: layer.id,
+                      properties: { shadow: null },
+                    });
+                  } else {
+                    dispatch({
+                      type: 'updateLayer',
+                      layerId: layer.id,
+                      properties: {
+                        shadow: { color: 'rgba(0, 0, 0, 0.75)', blur: 6, offsetX: 3, offsetY: 3 },
+                      },
+                    });
+                  }
+                }}
+              >
+                {layer.shadow ? 'Remove' : '+ Add'}
+              </button>
+            </div>
+
+            {layer.shadow && (
+              <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <span className="props-panel__adj-label">Shadow Color</span>
+                  <ColorPicker
+                    value={layer.shadow.color || '#000000'}
+                    disabled={isDisabled}
+                    label="Shadow Color"
+                    onGestureStart={handleSliderPointerDown}
+                    onGestureEnd={handleSliderPointerUp}
+                    onChange={(color) => {
+                      dispatch({
+                        type: 'updateLayer',
+                        layerId: layer.id,
+                        properties: {
+                          shadow: { ...layer.shadow, color },
+                        },
+                      });
+                    }}
+                  />
+                </div>
+
+                {/* Blur */}
+                <div className="props-panel__adj-item">
+                  <div className="props-panel__adj-title-row">
+                    <label className="props-panel__adj-label" htmlFor="pp-shadow-blur">
+                      Blur
+                    </label>
+                    <span className="props-panel__pct">{layer.shadow.blur ?? 4}px</span>
+                  </div>
+                  <input
+                    id="pp-shadow-blur"
+                    type="range"
+                    min="0"
+                    max="40"
+                    step="1"
+                    value={layer.shadow.blur ?? 4}
+                    disabled={isDisabled}
+                    className="props-panel__slider"
+                    onPointerDown={handleSliderPointerDown}
+                    onChange={(e) => {
+                      dispatch({
+                        type: 'updateLayer',
+                        layerId: layer.id,
+                        properties: {
+                          shadow: { ...layer.shadow, blur: parseInt(e.target.value, 10) },
+                        },
+                      });
+                    }}
+                  />
+                </div>
+
+                {/* Offset X */}
+                <div className="props-panel__adj-item">
+                  <div className="props-panel__adj-title-row">
+                    <label className="props-panel__adj-label" htmlFor="pp-shadow-offset-x">
+                      Offset X
+                    </label>
+                    <span className="props-panel__pct">{layer.shadow.offsetX ?? 0}px</span>
+                  </div>
+                  <input
+                    id="pp-shadow-offset-x"
+                    type="range"
+                    min="-30"
+                    max="30"
+                    step="1"
+                    value={layer.shadow.offsetX ?? 0}
+                    disabled={isDisabled}
+                    className="props-panel__slider"
+                    onPointerDown={handleSliderPointerDown}
+                    onChange={(e) => {
+                      dispatch({
+                        type: 'updateLayer',
+                        layerId: layer.id,
+                        properties: {
+                          shadow: { ...layer.shadow, offsetX: parseInt(e.target.value, 10) },
+                        },
+                      });
+                    }}
+                  />
+                </div>
+
+                {/* Offset Y */}
+                <div className="props-panel__adj-item">
+                  <div className="props-panel__adj-title-row">
+                    <label className="props-panel__adj-label" htmlFor="pp-shadow-offset-y">
+                      Offset Y
+                    </label>
+                    <span className="props-panel__pct">{layer.shadow.offsetY ?? 0}px</span>
+                  </div>
+                  <input
+                    id="pp-shadow-offset-y"
+                    type="range"
+                    min="-30"
+                    max="30"
+                    step="1"
+                    value={layer.shadow.offsetY ?? 0}
+                    disabled={isDisabled}
+                    className="props-panel__slider"
+                    onPointerDown={handleSliderPointerDown}
+                    onChange={(e) => {
+                      dispatch({
+                        type: 'updateLayer',
+                        layerId: layer.id,
+                        properties: {
+                          shadow: { ...layer.shadow, offsetY: parseInt(e.target.value, 10) },
+                        },
+                      });
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        </>
+      )}
 
       {/* ── Opacity ─────────────────────────────────────── */}
       <div className="props-panel__section">
@@ -773,280 +1333,284 @@ export function PropertiesPanel({ store, assetStore }) {
       </div>
 
       {/* ── Adjustments Section ─────────────────────────── */}
-      <div className="props-panel__section">
-        <div className="props-panel__sec-header">
-          <span className="props-panel__label" style={{ marginBottom: 0 }}>
-            Adjustments
-          </span>
-          <div className="props-panel__actions-row">
-            <button
-              type="button"
-              className="editor-btn props-panel__tiny-btn"
-              title="Reset selected layer adjustments"
+      {layer.type !== 'text' && (
+        <div className="props-panel__section">
+          <div className="props-panel__sec-header">
+            <span className="props-panel__label" style={{ marginBottom: 0 }}>
+              Adjustments
+            </span>
+            <div className="props-panel__actions-row">
+              <button
+                type="button"
+                className="editor-btn props-panel__tiny-btn"
+                title="Reset selected layer adjustments"
+                disabled={isDisabled}
+                onClick={handleResetLayer}
+              >
+                Reset
+              </button>
+              <button
+                type="button"
+                className="editor-btn props-panel__tiny-btn"
+                title="Reset adjustments on all layers"
+                onClick={handleResetAll}
+              >
+                Reset All
+              </button>
+            </div>
+          </div>
+
+          {/* Brightness */}
+          <div className="props-panel__adj-item">
+            <div className="props-panel__adj-title-row">
+              <label className="props-panel__adj-label" htmlFor="pp-adj-brightness">
+                Brightness
+              </label>
+              <span className="props-panel__pct">{formatPct(adj.brightness || 0)}</span>
+            </div>
+            <input
+              id="pp-adj-brightness"
+              type="range"
+              min="-100"
+              max="100"
+              step="1"
+              value={adj.brightness || 0}
               disabled={isDisabled}
-              onClick={handleResetLayer}
+              className="props-panel__slider"
+              onPointerDown={handleSliderPointerDown}
+              onChange={(e) => handleAdjustmentChange('brightness', e.target.value)}
+              aria-valuetext={formatPct(adj.brightness || 0)}
+            />
+          </div>
+
+          {/* Contrast */}
+          <div className="props-panel__adj-item">
+            <div className="props-panel__adj-title-row">
+              <label className="props-panel__adj-label" htmlFor="pp-adj-contrast">
+                Contrast
+              </label>
+              <span className="props-panel__pct">{formatPct(adj.contrast || 0)}</span>
+            </div>
+            <input
+              id="pp-adj-contrast"
+              type="range"
+              min="-100"
+              max="100"
+              step="1"
+              value={adj.contrast || 0}
+              disabled={isDisabled}
+              className="props-panel__slider"
+              onPointerDown={handleSliderPointerDown}
+              onChange={(e) => handleAdjustmentChange('contrast', e.target.value)}
+              aria-valuetext={formatPct(adj.contrast || 0)}
+            />
+          </div>
+
+          {/* Saturation */}
+          <div className="props-panel__adj-item">
+            <div className="props-panel__adj-title-row">
+              <label className="props-panel__adj-label" htmlFor="pp-adj-saturation">
+                Saturation
+              </label>
+              <span className="props-panel__pct">{formatPct(adj.saturation || 0)}</span>
+            </div>
+            <input
+              id="pp-adj-saturation"
+              type="range"
+              min="-100"
+              max="100"
+              step="1"
+              value={adj.saturation || 0}
+              disabled={isDisabled}
+              className="props-panel__slider"
+              onPointerDown={handleSliderPointerDown}
+              onChange={(e) => handleAdjustmentChange('saturation', e.target.value)}
+              aria-valuetext={formatPct(adj.saturation || 0)}
+            />
+          </div>
+
+          {/* Blur */}
+          <div className="props-panel__adj-item">
+            <div className="props-panel__adj-title-row">
+              <label className="props-panel__adj-label" htmlFor="pp-adj-blur">
+                Blur
+              </label>
+              <span className="props-panel__pct">{(adj.blur || 0)}px</span>
+            </div>
+            <input
+              id="pp-adj-blur"
+              type="range"
+              min="0"
+              max="100"
+              step="1"
+              value={adj.blur || 0}
+              disabled={isDisabled}
+              className="props-panel__slider"
+              onPointerDown={handleSliderPointerDown}
+              onChange={(e) => handleAdjustmentChange('blur', e.target.value)}
+              aria-valuetext={`${adj.blur || 0}px`}
+            />
+          </div>
+
+          {/* Filter Toggles */}
+          <div className="props-panel__toggles-row">
+            <button
+              type="button"
+              className={`editor-btn props-panel__toggle-btn${adj.grayscale ? ' editor-btn--active' : ''}`}
+              title="Toggle Grayscale filter"
+              aria-pressed={Boolean(adj.grayscale)}
+              disabled={isDisabled}
+              onClick={() => handleToggleAdjustment('grayscale')}
             >
-              Reset
+              Grayscale
             </button>
             <button
               type="button"
-              className="editor-btn props-panel__tiny-btn"
-              title="Reset adjustments on all layers"
-              onClick={handleResetAll}
+              className={`editor-btn props-panel__toggle-btn${adj.sepia ? ' editor-btn--active' : ''}`}
+              title="Toggle Sepia filter"
+              aria-pressed={Boolean(adj.sepia)}
+              disabled={isDisabled}
+              onClick={() => handleToggleAdjustment('sepia')}
             >
-              Reset All
+              Sepia
+            </button>
+            <button
+              type="button"
+              className={`editor-btn props-panel__toggle-btn${adj.invert ? ' editor-btn--active' : ''}`}
+              title="Toggle Invert filter"
+              aria-pressed={Boolean(adj.invert)}
+              disabled={isDisabled}
+              onClick={() => handleToggleAdjustment('invert')}
+            >
+              Invert
+            </button>
+          </div>
+
+          {/* Compare Layer Adjustments (Hold) */}
+          <div style={{ marginTop: '10px' }}>
+            <button
+              type="button"
+              className={`editor-btn props-panel__compare-btn${isComparing ? ' editor-btn--active' : ''}`}
+              title="Hold to preview layer without adjustments"
+              disabled={isDisabled}
+              onPointerDown={startComparing}
+              onPointerUp={stopComparing}
+              onPointerLeave={stopComparing}
+              onTouchStart={startComparing}
+              onTouchEnd={stopComparing}
+            >
+              {isComparing ? '👁 Viewing Layer Unfiltered…' : '👁 Compare Layer (Hold)'}
             </button>
           </div>
         </div>
-
-        {/* Brightness */}
-        <div className="props-panel__adj-item">
-          <div className="props-panel__adj-title-row">
-            <label className="props-panel__adj-label" htmlFor="pp-adj-brightness">
-              Brightness
-            </label>
-            <span className="props-panel__pct">{formatPct(adj.brightness || 0)}</span>
-          </div>
-          <input
-            id="pp-adj-brightness"
-            type="range"
-            min="-100"
-            max="100"
-            step="1"
-            value={adj.brightness || 0}
-            disabled={isDisabled}
-            className="props-panel__slider"
-            onPointerDown={handleSliderPointerDown}
-            onChange={(e) => handleAdjustmentChange('brightness', e.target.value)}
-            aria-valuetext={formatPct(adj.brightness || 0)}
-          />
-        </div>
-
-        {/* Contrast */}
-        <div className="props-panel__adj-item">
-          <div className="props-panel__adj-title-row">
-            <label className="props-panel__adj-label" htmlFor="pp-adj-contrast">
-              Contrast
-            </label>
-            <span className="props-panel__pct">{formatPct(adj.contrast || 0)}</span>
-          </div>
-          <input
-            id="pp-adj-contrast"
-            type="range"
-            min="-100"
-            max="100"
-            step="1"
-            value={adj.contrast || 0}
-            disabled={isDisabled}
-            className="props-panel__slider"
-            onPointerDown={handleSliderPointerDown}
-            onChange={(e) => handleAdjustmentChange('contrast', e.target.value)}
-            aria-valuetext={formatPct(adj.contrast || 0)}
-          />
-        </div>
-
-        {/* Saturation */}
-        <div className="props-panel__adj-item">
-          <div className="props-panel__adj-title-row">
-            <label className="props-panel__adj-label" htmlFor="pp-adj-saturation">
-              Saturation
-            </label>
-            <span className="props-panel__pct">{formatPct(adj.saturation || 0)}</span>
-          </div>
-          <input
-            id="pp-adj-saturation"
-            type="range"
-            min="-100"
-            max="100"
-            step="1"
-            value={adj.saturation || 0}
-            disabled={isDisabled}
-            className="props-panel__slider"
-            onPointerDown={handleSliderPointerDown}
-            onChange={(e) => handleAdjustmentChange('saturation', e.target.value)}
-            aria-valuetext={formatPct(adj.saturation || 0)}
-          />
-        </div>
-
-        {/* Blur */}
-        <div className="props-panel__adj-item">
-          <div className="props-panel__adj-title-row">
-            <label className="props-panel__adj-label" htmlFor="pp-adj-blur">
-              Blur
-            </label>
-            <span className="props-panel__pct">{(adj.blur || 0)}px</span>
-          </div>
-          <input
-            id="pp-adj-blur"
-            type="range"
-            min="0"
-            max="100"
-            step="1"
-            value={adj.blur || 0}
-            disabled={isDisabled}
-            className="props-panel__slider"
-            onPointerDown={handleSliderPointerDown}
-            onChange={(e) => handleAdjustmentChange('blur', e.target.value)}
-            aria-valuetext={`${adj.blur || 0}px`}
-          />
-        </div>
-
-        {/* Filter Toggles */}
-        <div className="props-panel__toggles-row">
-          <button
-            type="button"
-            className={`editor-btn props-panel__toggle-btn${adj.grayscale ? ' editor-btn--active' : ''}`}
-            title="Toggle Grayscale filter"
-            aria-pressed={Boolean(adj.grayscale)}
-            disabled={isDisabled}
-            onClick={() => handleToggleAdjustment('grayscale')}
-          >
-            Grayscale
-          </button>
-          <button
-            type="button"
-            className={`editor-btn props-panel__toggle-btn${adj.sepia ? ' editor-btn--active' : ''}`}
-            title="Toggle Sepia filter"
-            aria-pressed={Boolean(adj.sepia)}
-            disabled={isDisabled}
-            onClick={() => handleToggleAdjustment('sepia')}
-          >
-            Sepia
-          </button>
-          <button
-            type="button"
-            className={`editor-btn props-panel__toggle-btn${adj.invert ? ' editor-btn--active' : ''}`}
-            title="Toggle Invert filter"
-            aria-pressed={Boolean(adj.invert)}
-            disabled={isDisabled}
-            onClick={() => handleToggleAdjustment('invert')}
-          >
-            Invert
-          </button>
-        </div>
-
-        {/* Compare Layer Adjustments (Hold) */}
-        <div style={{ marginTop: '10px' }}>
-          <button
-            type="button"
-            className={`editor-btn props-panel__compare-btn${isComparing ? ' editor-btn--active' : ''}`}
-            title="Hold to preview layer without adjustments"
-            disabled={isDisabled}
-            onPointerDown={startComparing}
-            onPointerUp={stopComparing}
-            onPointerLeave={stopComparing}
-            onTouchStart={startComparing}
-            onTouchEnd={stopComparing}
-          >
-            {isComparing ? '👁 Viewing Layer Unfiltered…' : '👁 Compare Layer (Hold)'}
-          </button>
-        </div>
-      </div>
+      )}
 
       {/* ── AI Edit Section ─────────────────────────────── */}
-      <div className="props-panel__section">
-        <div className="props-panel__sec-header">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <span className="props-panel__label" style={{ marginBottom: 0 }}>
-              AI Edit
-            </span>
-            <span className="props-panel__ai-badge">SDXL</span>
+      {layer.type !== 'text' && (
+        <div className="props-panel__section">
+          <div className="props-panel__sec-header">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <span className="props-panel__label" style={{ marginBottom: 0 }}>
+                AI Edit
+              </span>
+              <span className="props-panel__ai-badge">SDXL</span>
+            </div>
           </div>
-        </div>
 
-        {/* Prompt Input */}
-        <div className="props-panel__field">
-          <label className="props-panel__adj-label" htmlFor="pp-ai-prompt">
-            Describe edit / restyle
-          </label>
-          <textarea
-            id="pp-ai-prompt"
-            className="props-panel__textarea"
-            rows={2}
-            placeholder="e.g. oil painting style, watercolor, cyberpunk..."
-            value={aiPrompt}
-            disabled={isDisabled || isAiLoading}
-            onChange={(e) => setAiPrompt(e.target.value)}
-          />
-        </div>
-
-        {/* Preset Chips */}
-        <div className="props-panel__chips">
-          {AI_EDIT_PRESETS.map((preset) => (
-            <button
-              key={preset}
-              type="button"
-              className="props-panel__chip"
-              disabled={isDisabled || isAiLoading}
-              onClick={() => setAiPrompt(preset)}
-            >
-              {preset}
-            </button>
-          ))}
-        </div>
-
-        {/* Strength Slider */}
-        <div className="props-panel__adj-item" style={{ marginTop: '10px' }}>
-          <div className="props-panel__adj-title-row">
-            <label className="props-panel__adj-label" htmlFor="pp-ai-strength">
-              Transformation Strength
+          {/* Prompt Input */}
+          <div className="props-panel__field">
+            <label className="props-panel__adj-label" htmlFor="pp-ai-prompt">
+              Describe edit / restyle
             </label>
-            <span className="props-panel__pct">{aiStrength}%</span>
+            <textarea
+              id="pp-ai-prompt"
+              className="props-panel__textarea"
+              rows={2}
+              placeholder="e.g. oil painting style, watercolor, cyberpunk..."
+              value={aiPrompt}
+              disabled={isDisabled || isAiLoading}
+              onChange={(e) => setAiPrompt(e.target.value)}
+            />
           </div>
-          <input
-            id="pp-ai-strength"
-            type="range"
-            min="10"
-            max="100"
-            step="1"
-            value={aiStrength}
-            disabled={isDisabled || isAiLoading}
-            className="props-panel__slider"
-            onChange={(e) => setAiStrength(Number(e.target.value))}
-            aria-valuetext={`${aiStrength}%`}
-          />
-        </div>
 
-        {/* Friendly Error Alert */}
-        {aiError && (
-          <div className="props-panel__error" role="alert">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="14" height="14" aria-hidden="true">
-              <circle cx="12" cy="12" r="10" />
-              <line x1="12" y1="8" x2="12" y2="12" />
-              <line x1="12" y1="16" x2="12.01" y2="16" />
-            </svg>
-            <span>{aiError}</span>
+          {/* Preset Chips */}
+          <div className="props-panel__chips">
+            {AI_EDIT_PRESETS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                className="props-panel__chip"
+                disabled={isDisabled || isAiLoading}
+                onClick={() => setAiPrompt(preset)}
+              >
+                {preset}
+              </button>
+            ))}
           </div>
-        )}
 
-        {/* Apply Button */}
-        <button
-          type="button"
-          className="editor-btn editor-btn--gold props-panel__apply-ai-btn"
-          disabled={isDisabled || isAiLoading || !aiPrompt.trim()}
-          onClick={handleApplyAiEdit}
-        >
-          {isAiLoading ? (
-            <>
-              <div className="props-panel__spinner" aria-hidden="true" />
-              <span>Restyling with SDXL…</span>
-            </>
-          ) : (
-            <>
+          {/* Strength Slider */}
+          <div className="props-panel__adj-item" style={{ marginTop: '10px' }}>
+            <div className="props-panel__adj-title-row">
+              <label className="props-panel__adj-label" htmlFor="pp-ai-strength">
+                Transformation Strength
+              </label>
+              <span className="props-panel__pct">{aiStrength}%</span>
+            </div>
+            <input
+              id="pp-ai-strength"
+              type="range"
+              min="10"
+              max="100"
+              step="1"
+              value={aiStrength}
+              disabled={isDisabled || isAiLoading}
+              className="props-panel__slider"
+              onChange={(e) => setAiStrength(Number(e.target.value))}
+              aria-valuetext={`${aiStrength}%`}
+            />
+          </div>
+
+          {/* Friendly Error Alert */}
+          {aiError && (
+            <div className="props-panel__error" role="alert">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="14" height="14" aria-hidden="true">
-                <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
+                <circle cx="12" cy="12" r="10" />
+                <line x1="12" y1="8" x2="12" y2="12" />
+                <line x1="12" y1="16" x2="12.01" y2="16" />
               </svg>
-              <span>Apply AI Edit (New Layer)</span>
-            </>
+              <span>{aiError}</span>
+            </div>
           )}
-        </button>
 
-        {isAiLoading && (
-          <p className="props-panel__loading-sub">
-            Generating with Cloudflare SDXL Lightning. This usually takes 10–25s…
-          </p>
-        )}
-      </div>
+          {/* Apply Button */}
+          <button
+            type="button"
+            className="editor-btn editor-btn--gold props-panel__apply-ai-btn"
+            disabled={isDisabled || isAiLoading || !aiPrompt.trim()}
+            onClick={handleApplyAiEdit}
+          >
+            {isAiLoading ? (
+              <>
+                <div className="props-panel__spinner" aria-hidden="true" />
+                <span>Restyling with SDXL…</span>
+              </>
+            ) : (
+              <>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="14" height="14" aria-hidden="true">
+                  <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
+                </svg>
+                <span>Apply AI Edit (New Layer)</span>
+              </>
+            )}
+          </button>
+
+          {isAiLoading && (
+            <p className="props-panel__loading-sub">
+              Generating with Cloudflare SDXL Lightning. This usually takes 10–25s…
+            </p>
+          )}
+        </div>
+      )}
 
       {/* ── Compare Session Baseline ─────────────────────── */}
       <div className="props-panel__section">

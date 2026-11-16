@@ -375,3 +375,4 @@ export function CropOverlay({ store, viewportRef, onClose }) {
     </div>
   );
 }
+

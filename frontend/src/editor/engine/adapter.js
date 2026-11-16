@@ -5,7 +5,9 @@
  * Fabric is only the VIEW. The Document (zustand store) is the
  * single source of truth.
  */
-import { Canvas, FabricImage, Rect, Pattern, Point, filters } from 'fabric';
+import { Canvas, FabricImage, IText, Rect, Pattern, Shadow, filters } from 'fabric';
+import { createDefaultLayer } from '../document/schema.js';
+import { loadFont, loadDocumentFonts } from './fonts.js';
 
 export class FabricAdapter {
   /**
@@ -22,6 +24,8 @@ export class FabricAdapter {
     this._checkerRect = null;
     this._bgRect = null;
     this._loading = new Set();
+    this._activeTool = 'move';
+    this._handleWindowKeyDown = null;
 
     this._canvas = new Canvas(canvasEl, {
       preserveObjectStacking: true,
@@ -209,6 +213,89 @@ export class FabricAdapter {
         });
       }
     });
+
+    // ── Text editing events ──────────────────────────────────
+    // Double-click to edit text layer in place
+    this._canvas.on('mouse:dblclick', (e) => {
+      const target = e.target;
+      if (target && target._isText && target.editable && !target.isEditing) {
+        this._canvas.setActiveObject(target);
+        target.enterEditing(e.e);
+        this._canvas.requestRenderAll();
+      }
+    });
+
+    // Click to place text layer when Text tool (T) is active
+    this._canvas.on('mouse:down', (e) => {
+      if (this._activeTool === 'text') {
+        // If clicked on an existing text object, select and let user edit it
+        if (e.target && e.target._isText) {
+          return;
+        }
+        // Clicked on empty canvas/artboard -> place a new text layer
+        const p = e.scenePoint || this._canvas.getScenePoint(e.e);
+        const x = Math.round(p.x);
+        const y = Math.round(p.y);
+
+        const newLayer = createDefaultLayer({
+          type: 'text',
+          name: 'Text',
+          text: 'Text',
+          x,
+          y,
+        });
+
+        this._store.getState().dispatch({
+          type: 'addLayer',
+          payload: newLayer,
+        });
+
+        this._store.getState().setSelectedLayerId(newLayer.id);
+
+        setTimeout(() => {
+          const obj = this._objectMap.get(newLayer.id);
+          if (obj && obj.enterEditing) {
+            this._canvas.setActiveObject(obj);
+            obj.enterEditing();
+            obj.selectAll?.();
+            this._canvas.requestRenderAll();
+          }
+        }, 60);
+      }
+    });
+
+    // When text editing finishes, sync changes back to store in ONE step
+    this._canvas.on('text:editing:exited', (e) => {
+      const obj = e.target;
+      const layerId = obj?._layerId;
+      if (!layerId) return;
+
+      const currentDoc = this._store.getState().document;
+      const currentLayer = currentDoc.layers.find((l) => l.id === layerId);
+      if (currentLayer && currentLayer.text !== obj.text) {
+        this._store.getState().dispatch({
+          type: 'updateLayer',
+          layerId,
+          properties: {
+            text: obj.text,
+          },
+        });
+      }
+    });
+
+    // Esc to finish editing text
+    this._handleWindowKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        const active = this._canvas.getActiveObject();
+        if (active && active.isEditing) {
+          e.preventDefault();
+          e.stopPropagation();
+          active.exitEditing();
+          this._canvas.requestRenderAll();
+        }
+      }
+    };
+    window.addEventListener('keydown', this._handleWindowKeyDown, true);
   }
 
   _ensureGesture() {
@@ -221,6 +308,7 @@ export class FabricAdapter {
   // ── Layer loading ─────────────────────────────────────────
 
   async _loadAllLayers(doc) {
+    await loadDocumentFonts(doc);
     for (const layer of doc.layers) {
       await this._ensureLayerObject(layer);
     }
@@ -229,6 +317,58 @@ export class FabricAdapter {
 
   async _ensureLayerObject(layer) {
     if (this._objectMap.has(layer.id) || this._loading.has(layer.id)) return;
+
+    if (layer.type === 'text') {
+      this._loading.add(layer.id);
+      try {
+        await loadFont(layer.fontFamily || 'Inter', layer.fontWeight, layer.fontStyle);
+        const shadow = layer.shadow?.color
+          ? new Shadow({
+              color: layer.shadow.color,
+              blur: layer.shadow.blur ?? 4,
+              offsetX: layer.shadow.offsetX ?? 0,
+              offsetY: layer.shadow.offsetY ?? 0,
+            })
+          : null;
+
+        const cleanFamily = (layer.fontFamily || 'Inter').replace(/['"]/g, '');
+        const textObj = new IText(layer.text || 'Text', {
+          originX: 'left',
+          originY: 'top',
+          left: layer.x || 0,
+          top: layer.y || 0,
+          scaleX: layer.scaleX ?? 1,
+          scaleY: layer.scaleY ?? 1,
+          angle: layer.rotation || 0,
+          flipX: Boolean(layer.flipX),
+          flipY: Boolean(layer.flipY),
+          opacity: layer.opacity ?? 1,
+          visible: layer.visible ?? true,
+          fontFamily: cleanFamily,
+          fontSize: layer.fontSize || 48,
+          fontWeight: layer.fontWeight || 'normal',
+          fontStyle: layer.fontStyle || 'normal',
+          fill: layer.fill || '#ffffff',
+          textAlign: layer.align || 'left',
+          lineHeight: layer.lineHeight || 1.2,
+          charSpacing: (layer.letterSpacing || 0) * 10,
+          stroke: layer.stroke || null,
+          strokeWidth: layer.strokeWidth || 0,
+          shadow,
+          objectCaching: false,
+          editable: true,
+        });
+        textObj._layerId = layer.id;
+        textObj._isText = true;
+        this._objectMap.set(layer.id, textObj);
+        this._canvas.add(textObj);
+        textObj.setCoords();
+      } finally {
+        this._loading.delete(layer.id);
+      }
+      return;
+    }
+
     if (!layer.assetId) return;
     const url = this._assetStore.getUrl(layer.assetId);
     if (!url) return;
@@ -274,8 +414,8 @@ export class FabricAdapter {
       const layer = doc.layers[i];
       let obj = this._objectMap.get(layer.id);
 
-      // Need to load a new layer image
-      if (!obj && layer.assetId && !this._loading.has(layer.id)) {
+      // Need to load a new layer image or text object
+      if (!obj && (layer.assetId || layer.type === 'text') && !this._loading.has(layer.id)) {
         this._ensureLayerObject(layer).then(() => {
           this._syncLayers(this._store.getState().document, this._store.getState().comparingLayerId);
         });
@@ -285,6 +425,36 @@ export class FabricAdapter {
 
       const isComparingSession = Boolean(this._store.getState().isComparingSession);
       const isInteractive = !isComparingSession && !layer.locked;
+
+      if (obj._isText) {
+        if (!obj.isEditing && obj.text !== (layer.text || 'Text')) {
+          obj.set({ text: layer.text || 'Text' });
+        }
+        const cleanFamily = (layer.fontFamily || 'Inter').replace(/['"]/g, '');
+        const shadow = layer.shadow?.color
+          ? new Shadow({
+              color: layer.shadow.color,
+              blur: layer.shadow.blur ?? 4,
+              offsetX: layer.shadow.offsetX ?? 0,
+              offsetY: layer.shadow.offsetY ?? 0,
+            })
+          : null;
+
+        obj.set({
+          fontFamily: cleanFamily,
+          fontSize: layer.fontSize || 48,
+          fontWeight: layer.fontWeight || 'normal',
+          fontStyle: layer.fontStyle || 'normal',
+          fill: layer.fill || '#ffffff',
+          textAlign: layer.align || 'left',
+          lineHeight: layer.lineHeight || 1.2,
+          charSpacing: (layer.letterSpacing || 0) * 10,
+          stroke: layer.stroke || null,
+          strokeWidth: layer.strokeWidth || 0,
+          shadow,
+        });
+        obj.initDimensions?.();
+      }
 
       obj.set({
         originX: 'left',
@@ -305,38 +475,40 @@ export class FabricAdapter {
       });
       obj.setCoords();
 
-      // Sync adjustments to Fabric filters (bypass if currently being compared to original)
-      const isComparing = comparingLayerId === layer.id;
-      const adj = isComparing ? {} : (layer.adjustments || {});
-      const adjKey = `${adj.brightness || 0}|${adj.contrast || 0}|${adj.saturation || 0}|${adj.blur || 0}|${Boolean(adj.grayscale)}|${Boolean(adj.sepia)}|${Boolean(adj.invert)}|${isComparing}`;
-      if (obj._lastAdjKey !== adjKey) {
-        obj._lastAdjKey = adjKey;
-        const filterList = [];
-        if (!isComparing) {
-          if (adj.brightness) {
-            filterList.push(new filters.Brightness({ brightness: adj.brightness / 100 }));
+      // Sync adjustments to Fabric filters (for image layers only)
+      if (!obj._isText) {
+        const isComparing = comparingLayerId === layer.id;
+        const adj = isComparing ? {} : (layer.adjustments || {});
+        const adjKey = `${adj.brightness || 0}|${adj.contrast || 0}|${adj.saturation || 0}|${adj.blur || 0}|${Boolean(adj.grayscale)}|${Boolean(adj.sepia)}|${Boolean(adj.invert)}|${isComparing}`;
+        if (obj._lastAdjKey !== adjKey) {
+          obj._lastAdjKey = adjKey;
+          const filterList = [];
+          if (!isComparing) {
+            if (adj.brightness) {
+              filterList.push(new filters.Brightness({ brightness: adj.brightness / 100 }));
+            }
+            if (adj.contrast) {
+              filterList.push(new filters.Contrast({ contrast: adj.contrast / 100 }));
+            }
+            if (adj.saturation) {
+              filterList.push(new filters.Saturation({ saturation: adj.saturation / 100 }));
+            }
+            if (adj.blur) {
+              filterList.push(new filters.Blur({ blur: Math.min(1, Math.max(0, adj.blur / 100)) }));
+            }
+            if (adj.grayscale) {
+              filterList.push(new filters.Grayscale());
+            }
+            if (adj.sepia) {
+              filterList.push(new filters.Sepia());
+            }
+            if (adj.invert) {
+              filterList.push(new filters.Invert());
+            }
           }
-          if (adj.contrast) {
-            filterList.push(new filters.Contrast({ contrast: adj.contrast / 100 }));
-          }
-          if (adj.saturation) {
-            filterList.push(new filters.Saturation({ saturation: adj.saturation / 100 }));
-          }
-          if (adj.blur) {
-            filterList.push(new filters.Blur({ blur: Math.min(1, Math.max(0, adj.blur / 100)) }));
-          }
-          if (adj.grayscale) {
-            filterList.push(new filters.Grayscale());
-          }
-          if (adj.sepia) {
-            filterList.push(new filters.Sepia());
-          }
-          if (adj.invert) {
-            filterList.push(new filters.Invert());
-          }
+          obj.filters = filterList;
+          obj.applyFilters();
         }
-        obj.filters = filterList;
-        obj.applyFilters();
       }
 
       // Z-order: checkerRect(0), bgRect(1), then layers
@@ -382,12 +554,29 @@ export class FabricAdapter {
 
   // ── Public helpers ────────────────────────────────────────
 
+  setActiveTool(tool) {
+    this._activeTool = tool;
+    if (tool === 'text') {
+      this._canvas.defaultCursor = 'text';
+      this._canvas.hoverCursor = 'text';
+      this._canvas.setCursor('text');
+    } else if (tool === 'move') {
+      this._canvas.defaultCursor = 'default';
+      this._canvas.hoverCursor = 'move';
+      this._canvas.setCursor('default');
+    }
+    this._canvas.requestRenderAll();
+  }
+
   resize(width, height) {
     this._canvas.setDimensions({ width, height });
     this._canvas.requestRenderAll();
   }
 
   dispose() {
+    if (this._handleWindowKeyDown) {
+      window.removeEventListener('keydown', this._handleWindowKeyDown, true);
+    }
     this._unsubscribe?.();
     this._canvas.dispose();
     this._objectMap.clear();

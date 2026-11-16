@@ -75,6 +75,8 @@ export function EditorPage() {
           ? 'Hand tool active'
           : tool === 'crop'
           ? 'Crop tool active'
+          : tool === 'text'
+          ? 'Text tool active'
           : 'Move tool active'
       );
     },
@@ -234,6 +236,11 @@ export function EditorPage() {
         if (key === 'c' || key === 'C') {
           e.preventDefault();
           handleSelectTool('crop');
+          return;
+        }
+        if (key === 't' || key === 'T') {
+          e.preventDefault();
+          handleSelectTool('text');
           return;
         }
         if (key === '?') {

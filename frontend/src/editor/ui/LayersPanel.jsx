@@ -30,6 +30,8 @@ export function LayersPanel({ store, assetStore }) {
             return (
               l.id === nl.id &&
               l.name === nl.name &&
+              l.text === nl.text &&
+              l.type === nl.type &&
               l.visible === nl.visible &&
               l.locked === nl.locked &&
               l.assetId === nl.assetId
@@ -225,7 +227,11 @@ export function LayersPanel({ store, assetStore }) {
               >
                 {/* Thumbnail */}
                 <div className="layers-panel__thumb">
-                  {getThumbnailUrl(layer) ? (
+                  {layer.type === 'text' ? (
+                    <div className="layers-panel__thumb-text" title="Text Layer">
+                      T
+                    </div>
+                  ) : getThumbnailUrl(layer) ? (
                     <img
                       src={getThumbnailUrl(layer)}
                       alt=""
@@ -263,7 +269,7 @@ export function LayersPanel({ store, assetStore }) {
                       }}
                       title="Double-click to rename"
                     >
-                      {layer.name}
+                      {layer.type === 'text' ? (layer.text || layer.name || 'Text') : layer.name}
                     </span>
                   )}
                 </div>

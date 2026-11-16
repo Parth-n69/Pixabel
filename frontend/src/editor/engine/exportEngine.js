@@ -11,6 +11,7 @@
  * - Quality parameter for JPEG and WebP
  */
 import { drawLayerToCtx } from './imageLoader.js';
+import { loadDocumentFonts } from './fonts.js';
 import { Storage } from '../../lib/storage.js';
 
 const MAX_EXPORT_DIMENSION = 4096;
@@ -66,6 +67,9 @@ export async function renderDocumentToCanvas(doc, assetStore, options = {}) {
   const jpegBg = options.jpegBackground || '#ffffff';
 
   const { width, height, effectiveScale } = computeOutputDimensions(doc, scale);
+
+  // Fonts must be loaded before drawing and before export so exports use the right font
+  await loadDocumentFonts(doc);
 
   const canvas = document.createElement('canvas');
   canvas.width = width;

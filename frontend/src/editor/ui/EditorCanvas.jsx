@@ -25,6 +25,7 @@ export function EditorCanvas({
 }) {
   const containerRef = useRef(null);
   const fileInputRef = useRef(null);
+  const adapterRef = useRef(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [isComparingSession, setIsComparingSession] = useState(false);
   const [layerCount, setLayerCount] = useState(
@@ -60,7 +61,9 @@ export function EditorCanvas({
 
     const rect = container.getBoundingClientRect();
     const adapter = new FabricAdapter(el, store, assetStore);
+    adapterRef.current = adapter;
     adapter.resize(rect.width, rect.height);
+    adapter.setActiveTool(activeTool);
 
     const viewport = new ViewportController(adapter.canvas, onZoomChange);
     if (viewportRef) viewportRef.current = viewport;
@@ -77,6 +80,7 @@ export function EditorCanvas({
     ro.observe(container);
 
     return () => {
+      adapterRef.current = null;
       ro.disconnect();
       viewport.dispose();
       adapter.dispose();
@@ -84,6 +88,12 @@ export function EditorCanvas({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (adapterRef.current) {
+      adapterRef.current.setActiveTool(activeTool);
+    }
+  }, [activeTool]);
 
   // Handle files (from input, drop, or paste)
   const handleFiles = useCallback(
