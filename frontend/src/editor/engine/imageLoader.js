@@ -5,6 +5,7 @@
 import { createLayerId } from '../document/schema.js';
 import { loadFont, loadDocumentFonts } from './fonts.js';
 import { drawShapeLayerToCtx } from './shapes.js';
+import { create2DGradient } from './gradients.js';
 
 /**
  * Check if an image exceeds maxDimension (4096px).
@@ -308,8 +309,34 @@ export function drawTextLayerToCtx(ctx, layer) {
   ctx.restore();
 }
 
+export function drawFillLayerToCtx(ctx, layer) {
+  if (!layer || layer.type !== 'fill') return;
+  const w = Math.max(1, layer.width || 1920);
+  const h = Math.max(1, layer.height || 1080);
+  ctx.save();
+  ctx.globalAlpha = layer.opacity ?? 1;
+  ctx.globalCompositeOperation =
+    layer.blendMode === 'normal' || !layer.blendMode ? 'source-over' : layer.blendMode;
+
+  ctx.translate(layer.x || 0, layer.y || 0);
+  if (layer.rotation) {
+    ctx.rotate((layer.rotation * Math.PI) / 180);
+  }
+  const sx = (layer.scaleX ?? 1) * (layer.flipX ? -1 : 1);
+  const sy = (layer.scaleY ?? 1) * (layer.flipY ? -1 : 1);
+  ctx.scale(sx, sy);
+
+  ctx.fillStyle = create2DGradient(ctx, layer.fill, w, h);
+  ctx.fillRect(0, 0, w, h);
+  ctx.restore();
+}
+
 export async function drawLayerToCtx(ctx, layer, assetStore) {
   if (!layer) return;
+  if (layer.type === 'fill') {
+    drawFillLayerToCtx(ctx, layer);
+    return;
+  }
   if (layer.type === 'text') {
     await loadFont(layer.fontFamily || 'Inter', layer.fontWeight, layer.fontStyle);
     drawTextLayerToCtx(ctx, layer);

@@ -4,12 +4,13 @@ import {
   mergeLayersDown,
   flattenAllLayers,
 } from '../engine/imageLoader.js';
+import { isGradient, gradientToCss } from '../engine/gradients.js';
 
 /**
  * LayersPanel — layer list with thumbnails, reorder, rename, visibility,
  * lock, and action buttons.  Top layer first.
  */
-export function LayersPanel({ store, assetStore, onNewPaintLayer }) {
+export function LayersPanel({ store, assetStore, onNewPaintLayer, onNewFillLayer }) {
   const [layers, setLayers] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
   const [editingId, setEditingId] = useState(null);
@@ -34,7 +35,8 @@ export function LayersPanel({ store, assetStore, onNewPaintLayer }) {
               l.type === nl.type &&
               l.visible === nl.visible &&
               l.locked === nl.locked &&
-              l.assetId === nl.assetId
+              l.assetId === nl.assetId &&
+              (isGradient(l.fill) ? JSON.stringify(l.fill) === JSON.stringify(nl.fill) : l.fill === nl.fill)
             );
           })
         ) {
@@ -205,6 +207,11 @@ export function LayersPanel({ store, assetStore, onNewPaintLayer }) {
               + Paint Layer
             </button>
           )}
+          {onNewFillLayer && (
+            <button className="editor-btn" onClick={() => onNewFillLayer('gradient')} style={{ marginTop: '8px' }}>
+              + Fill Background
+            </button>
+          )}
         </div>
       ) : (
         <ul className="layers-panel__list" role="listbox" aria-label="Layer list">
@@ -236,6 +243,17 @@ export function LayersPanel({ store, assetStore, onNewPaintLayer }) {
                     <div className="layers-panel__thumb-text" title="Text Layer">
                       T
                     </div>
+                  ) : layer.type === 'fill' ? (
+                    <div
+                      className="layers-panel__thumb-preview"
+                      title={`Fill Layer: ${isGradient(layer.fill) ? layer.fill.type + ' gradient' : layer.fill}`}
+                      style={{
+                        width: '100%',
+                        height: '100%',
+                        background: isGradient(layer.fill) ? gradientToCss(layer.fill) : (layer.fill || '#1a1a1e'),
+                        borderRadius: '2px',
+                      }}
+                    />
                   ) : layer.type === 'shape' ? (
                     <div className="layers-panel__thumb-text" title={`${layer.shapeKind || layer.shape || 'Shape'} Layer`} style={{ color: 'var(--accent-gold, #d4af37)' }}>
                       {layer.shapeKind === 'star' ? '★' : layer.shapeKind === 'ellipse' ? '●' : layer.shapeKind === 'triangle' ? '▲' : layer.shapeKind === 'arrow' ? '➔' : layer.shapeKind === 'sticker' ? '✦' : '■'}
@@ -363,6 +381,11 @@ export function LayersPanel({ store, assetStore, onNewPaintLayer }) {
         {onNewPaintLayer && (
           <button className="editor-btn" onClick={onNewPaintLayer} title="New Paint Layer">
             + Paint
+          </button>
+        )}
+        {onNewFillLayer && (
+          <button className="editor-btn" onClick={() => onNewFillLayer('gradient')} title="New Fill Layer">
+            + Fill
           </button>
         )}
         <button

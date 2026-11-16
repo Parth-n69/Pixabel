@@ -4,6 +4,8 @@ import { editImage } from '../../lib/api.js';
 import { getLayerDataUrl } from '../engine/imageLoader.js';
 import { AVAILABLE_FONTS, loadFont } from '../engine/fonts.js';
 import { ColorPicker } from './ColorPicker.jsx';
+import { isGradient, createDefaultLinearGradient } from '../engine/gradients.js';
+import { GradientEditor } from './GradientEditor.jsx';
 
 const BLEND_MODES = [
   'normal',
@@ -41,6 +43,8 @@ export function PropertiesPanel({
   brushSettings,
   onUpdateBrushSettings,
   activeTool,
+  bucketSettings,
+  onUpdateBucketSettings,
 }) {
   const [layer, setLayer] = useState(null);
   const [locked, setLocked] = useState(false);
@@ -109,12 +113,19 @@ export function PropertiesPanel({
             prev.strokeWidth === l.strokeWidth &&
             JSON.stringify(prev.shadow) === JSON.stringify(l.shadow));
 
+        const fillEqual =
+          l.type !== 'fill' ||
+          (prev &&
+            (isGradient(l.fill)
+              ? JSON.stringify(prev.fill) === JSON.stringify(l.fill)
+              : prev.fill === l.fill));
+
         const shapeEqual =
           l.type !== 'shape' ||
           (prev &&
             prev.shape === l.shape &&
             prev.shapeKind === l.shapeKind &&
-            prev.fill === l.fill &&
+            (isGradient(l.fill) ? JSON.stringify(prev.fill) === JSON.stringify(l.fill) : prev.fill === l.fill) &&
             prev.stroke === l.stroke &&
             prev.strokeWidth === l.strokeWidth &&
             prev.cornerRadius === l.cornerRadius &&
@@ -143,7 +154,8 @@ export function PropertiesPanel({
           prev.name === l.name &&
           adjEqual &&
           textEqual &&
-          shapeEqual
+          shapeEqual &&
+          fillEqual
         ) {
           return prev;
         }
@@ -1137,6 +1149,87 @@ export function PropertiesPanel({
         </>
       )}
 
+      {/* ── Fill Layer Settings (Solid Color vs Gradient) ──── */}
+      {layer.type === 'fill' && (
+        <div className="props-panel__section">
+          <div className="props-panel__sec-header">
+            <span className="props-panel__label" style={{ marginBottom: 0 }}>
+              Background Fill
+            </span>
+            <div className="props-panel__btn-group">
+              <button
+                type="button"
+                className={`editor-btn props-panel__tiny-btn ${
+                  !isGradient(layer.fill) ? 'editor-btn--active' : ''
+                }`}
+                disabled={isDisabled}
+                onClick={() => {
+                  const solidColor =
+                    typeof layer.fill === 'string' && layer.fill !== 'transparent' && layer.fill !== 'none'
+                      ? layer.fill
+                      : '#1a1a1e';
+                  dispatch({
+                    type: 'updateLayer',
+                    layerId: layer.id,
+                    properties: { fill: solidColor },
+                  });
+                }}
+              >
+                Solid
+              </button>
+              <button
+                type="button"
+                className={`editor-btn props-panel__tiny-btn ${
+                  isGradient(layer.fill) ? 'editor-btn--active' : ''
+                }`}
+                disabled={isDisabled}
+                onClick={() => {
+                  const grad = isGradient(layer.fill) ? layer.fill : createDefaultLinearGradient();
+                  dispatch({
+                    type: 'updateLayer',
+                    layerId: layer.id,
+                    properties: { fill: grad },
+                  });
+                }}
+              >
+                Gradient
+              </button>
+            </div>
+          </div>
+
+          <div style={{ marginTop: '8px' }}>
+            {isGradient(layer.fill) ? (
+              <GradientEditor
+                value={layer.fill}
+                disabled={isDisabled}
+                onChange={(nextGrad) => {
+                  dispatch({
+                    type: 'updateLayer',
+                    layerId: layer.id,
+                    properties: { fill: nextGrad },
+                  });
+                }}
+              />
+            ) : (
+              <ColorPicker
+                value={typeof layer.fill === 'string' ? layer.fill : '#1a1a1e'}
+                disabled={isDisabled}
+                label="Fill Color"
+                onGestureStart={handleSliderPointerDown}
+                onGestureEnd={handleSliderPointerUp}
+                onChange={(color) => {
+                  dispatch({
+                    type: 'updateLayer',
+                    layerId: layer.id,
+                    properties: { fill: color },
+                  });
+                }}
+              />
+            )}
+          </div>
+        </div>
+      )}
+
       {/* ── Shape & Sticker Layer: Style & Geometry ─────────── */}
       {layer.type === 'shape' && (
         <>
@@ -1309,7 +1402,7 @@ export function PropertiesPanel({
             )}
           </div>
 
-          {/* Fill Section (Solid / None) */}
+          {/* Fill Section (Solid / Gradient / None) */}
           {layer.shapeKind !== 'line' && (
             <div className="props-panel__section">
               <div className="props-panel__sec-header">
@@ -1318,20 +1411,40 @@ export function PropertiesPanel({
                   <button
                     type="button"
                     className={`editor-btn props-panel__tiny-btn ${
-                      layer.fill && layer.fill !== 'none' && layer.fill !== 'transparent'
+                      !isGradient(layer.fill) && layer.fill && layer.fill !== 'none' && layer.fill !== 'transparent'
                         ? 'editor-btn--active'
                         : ''
+                    }`}
+                    disabled={isDisabled}
+                    onClick={() => {
+                      const solid =
+                        typeof layer.fill === 'string' && layer.fill !== 'none' && layer.fill !== 'transparent'
+                          ? layer.fill
+                          : '#d4af37';
+                      dispatch({
+                        type: 'updateLayer',
+                        layerId: layer.id,
+                        properties: { fill: solid },
+                      });
+                    }}
+                  >
+                    Solid
+                  </button>
+                  <button
+                    type="button"
+                    className={`editor-btn props-panel__tiny-btn ${
+                      isGradient(layer.fill) ? 'editor-btn--active' : ''
                     }`}
                     disabled={isDisabled}
                     onClick={() => {
                       dispatch({
                         type: 'updateLayer',
                         layerId: layer.id,
-                        properties: { fill: layer.fill && layer.fill !== 'none' && layer.fill !== 'transparent' ? layer.fill : '#d4af37' },
+                        properties: { fill: isGradient(layer.fill) ? layer.fill : createDefaultLinearGradient() },
                       });
                     }}
                   >
-                    Solid
+                    Gradient
                   </button>
                   <button
                     type="button"
@@ -1354,10 +1467,24 @@ export function PropertiesPanel({
                 </div>
               </div>
 
-              {layer.fill && layer.fill !== 'none' && layer.fill !== 'transparent' && (
+              {isGradient(layer.fill) ? (
+                <div style={{ marginTop: '8px' }}>
+                  <GradientEditor
+                    value={layer.fill}
+                    disabled={isDisabled}
+                    onChange={(nextGrad) => {
+                      dispatch({
+                        type: 'updateLayer',
+                        layerId: layer.id,
+                        properties: { fill: nextGrad },
+                      });
+                    }}
+                  />
+                </div>
+              ) : layer.fill && layer.fill !== 'none' && layer.fill !== 'transparent' ? (
                 <div style={{ marginTop: '8px' }}>
                   <ColorPicker
-                    value={layer.fill || '#d4af37'}
+                    value={typeof layer.fill === 'string' ? layer.fill : '#d4af37'}
                     disabled={isDisabled}
                     label="Fill Color"
                     onGestureStart={handleSliderPointerDown}
@@ -1371,7 +1498,7 @@ export function PropertiesPanel({
                     }}
                   />
                 </div>
-              )}
+              ) : null}
             </div>
           )}
 
@@ -1571,6 +1698,66 @@ export function PropertiesPanel({
               />
             </div>
           )}
+        </div>
+      )}
+
+      {/* ── Paint Bucket Settings ─────────────────────────── */}
+      {activeTool === 'bucket' && bucketSettings && (
+        <div className="props-panel__section">
+          <div className="props-panel__sec-header">
+            <span className="props-panel__label" style={{ marginBottom: 0 }}>
+              Paint Bucket
+            </span>
+            <span className="props-panel__badge" style={{ fontSize: '11px', color: 'var(--accent-gold)' }}>
+              Tool (G)
+            </span>
+          </div>
+
+          <div className="props-panel__adj-item" style={{ marginTop: '10px' }}>
+            <div className="props-panel__adj-title-row">
+              <label className="props-panel__adj-label" htmlFor="pp-bucket-tolerance">
+                Tolerance
+              </label>
+              <span className="props-panel__pct">{bucketSettings.tolerance ?? 32}</span>
+            </div>
+            <input
+              id="pp-bucket-tolerance"
+              type="range"
+              min="0"
+              max="100"
+              step="1"
+              value={bucketSettings.tolerance ?? 32}
+              onChange={(e) => onUpdateBucketSettings?.({ tolerance: parseInt(e.target.value, 10) })}
+              className="props-panel__slider"
+              aria-label="Bucket tolerance"
+            />
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: '10px' }}>
+            <span className="props-panel__adj-label">Contiguous</span>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={bucketSettings.contiguous ?? true}
+                onChange={(e) => onUpdateBucketSettings?.({ contiguous: e.target.checked })}
+                style={{ accentColor: 'var(--accent-gold)' }}
+              />
+              <span style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                {bucketSettings.contiguous ? 'Contiguous' : 'Global'}
+              </span>
+            </label>
+          </div>
+
+          <div style={{ marginTop: '10px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
+              <span className="props-panel__adj-label">Fill Color</span>
+            </div>
+            <ColorPicker
+              value={brushSettings?.color || '#d4af37'}
+              label="Bucket Fill Color"
+              onChange={(color) => onUpdateBrushSettings?.({ color })}
+            />
+          </div>
         </div>
       )}
 
@@ -1803,7 +1990,7 @@ export function PropertiesPanel({
       </div>
 
       {/* ── Adjustments Section ─────────────────────────── */}
-      {layer.type !== 'text' && layer.type !== 'shape' && layer.type !== 'paint' && (
+      {layer.type !== 'text' && layer.type !== 'shape' && layer.type !== 'paint' && layer.type !== 'fill' && (
         <div className="props-panel__section">
           <div className="props-panel__sec-header">
             <span className="props-panel__label" style={{ marginBottom: 0 }}>
@@ -1976,7 +2163,7 @@ export function PropertiesPanel({
       )}
 
       {/* ── AI Edit Section ─────────────────────────────── */}
-      {layer.type !== 'text' && layer.type !== 'shape' && layer.type !== 'paint' && (
+      {layer.type !== 'text' && layer.type !== 'shape' && layer.type !== 'paint' && layer.type !== 'fill' && (
         <div className="props-panel__section">
           <div className="props-panel__sec-header">
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>

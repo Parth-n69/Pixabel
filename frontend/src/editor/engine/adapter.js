@@ -11,6 +11,9 @@ import { loadFont, loadDocumentFonts } from './fonts.js';
 import { createFabricShape, getShapeGeometryKey } from './shapes.js';
 import { PaintEngine } from './paintEngine.js';
 import { commitPixelEdit } from '../document/store.js';
+import { createFabricGradient, isGradient } from './gradients.js';
+import { floodFill } from './floodFill.js';
+import { addRecentColor } from './colorManager.js';
 
 export class FabricAdapter {
   /**
@@ -36,6 +39,7 @@ export class FabricAdapter {
     this._paintWorkingCanvases = new Map(); // layerId -> HTMLCanvasElement
     this._isPainting = false;
     this._currentPaintLayer = null;
+    this._bucketSettings = { tolerance: 32, contiguous: true };
     this._handleWindowKeyDown = null;
 
     this._canvas = new Canvas(canvasEl, {
@@ -380,8 +384,107 @@ export class FabricAdapter {
       }
     });
 
-    // Click to place text layer when Text tool (T) is active, draw shapes, or paint with brush/eraser
+    // Click to place text layer when Text tool (T) is active, draw shapes, paint with brush/eraser, sample with eyedropper, or flood fill with bucket
     this._canvas.on('mouse:down', (e) => {
+      // 1. Eyedropper: active eyedropper tool OR Alt+click during brush
+      if (
+        this._activeTool === 'eyedropper' ||
+        (this._activeTool === 'brush' && e.e?.altKey)
+      ) {
+        const lowerEl = this._canvas.lowerCanvasEl;
+        if (lowerEl) {
+          const rect = lowerEl.getBoundingClientRect();
+          const scaleX = lowerEl.width / (rect.width || 1);
+          const scaleY = lowerEl.height / (rect.height || 1);
+          const px = Math.floor((e.e.clientX - rect.left) * scaleX);
+          const py = Math.floor((e.e.clientY - rect.top) * scaleY);
+          const ctx = lowerEl.getContext('2d');
+          if (ctx && px >= 0 && px < lowerEl.width && py >= 0 && py < lowerEl.height) {
+            const pixel = ctx.getImageData(px, py, 1, 1).data;
+            const sampledColor =
+              pixel[3] < 255
+                ? `rgba(${pixel[0]}, ${pixel[1]}, ${pixel[2]}, ${Math.round((pixel[3] / 255) * 100) / 100})`
+                : `#${((1 << 24) + (pixel[0] << 16) + (pixel[1] << 8) + pixel[2]).toString(16).slice(1).toUpperCase()}`;
+
+            this._paintEngine.setBrush({ color: sampledColor });
+            addRecentColor(sampledColor);
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(
+                new CustomEvent('pixabel:color-sampled', {
+                  detail: { color: sampledColor, isAltEyedropper: Boolean(e.e?.altKey) },
+                })
+              );
+            }
+            return;
+          }
+        }
+      }
+
+      // 2. Paint Bucket (G)
+      if (this._activeTool === 'bucket') {
+        const selId = this._store.getState().selectedLayerId;
+        const doc = this._store.getState().document;
+        const selLayer = doc.layers.find((l) => l.id === selId);
+
+        if (!selLayer || selLayer.type !== 'paint') {
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new CustomEvent('pixabel:offer-paint-layer', {
+                detail: { selectedLayer: selLayer || null },
+              })
+            );
+          }
+          return;
+        }
+
+        if (selLayer.locked) return;
+
+        const p = e.scenePoint || this._canvas.getScenePoint(e.e);
+        const lx = Math.round((p.x - selLayer.x) / (selLayer.scaleX || 1));
+        const ly = Math.round((p.y - selLayer.y) / (selLayer.scaleY || 1));
+
+        let canvas = this._paintWorkingCanvases.get(selLayer.id);
+        if (!canvas) {
+          canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, selLayer.width || doc.width);
+          canvas.height = Math.max(1, selLayer.height || doc.height);
+          if (selLayer.assetId) {
+            const url = this._assetStore.getUrl(selLayer.assetId);
+            if (url) {
+              const img = new Image();
+              img.crossOrigin = 'anonymous';
+              img.onload = () => {
+                const c2 = canvas.getContext('2d');
+                c2.drawImage(img, 0, 0);
+              };
+              img.src = url;
+            }
+          }
+          this._paintWorkingCanvases.set(selLayer.id, canvas);
+        }
+
+        const ctx = canvas.getContext('2d');
+        const fillColor = this._paintEngine.brush.color || '#d4af37';
+        floodFill(ctx, lx, ly, fillColor, this._bucketSettings);
+
+        let obj = this._objectMap.get(selLayer.id);
+        if (obj) {
+          obj.setElement(canvas);
+          this._canvas.requestRenderAll();
+        }
+
+        if (typeof canvas.toBlob === 'function') {
+          canvas.toBlob((blob) => {
+            if (!blob) return;
+            const { assetId } = commitPixelEdit(this._store, this._assetStore, selLayer.id, blob);
+            if (obj) {
+              obj._currentAssetId = assetId;
+            }
+          }, 'image/png');
+        }
+        return;
+      }
+
       if (this._activeTool === 'brush' || this._activeTool === 'eraser') {
         const selId = this._store.getState().selectedLayerId;
         const doc = this._store.getState().document;
@@ -650,6 +753,41 @@ export class FabricAdapter {
       return;
     }
 
+    if (layer.type === 'fill') {
+      const doc = this._store.getState().document;
+      const w = Math.max(1, layer.width || doc.width);
+      const h = Math.max(1, layer.height || doc.height);
+      const fill = isGradient(layer.fill)
+        ? createFabricGradient(layer.fill, w, h)
+        : (!layer.fill || layer.fill === 'none' ? 'transparent' : layer.fill);
+
+      const fillObj = new Rect({
+        originX: 'left',
+        originY: 'top',
+        left: layer.x || 0,
+        top: layer.y || 0,
+        width: w,
+        height: h,
+        scaleX: layer.scaleX ?? 1,
+        scaleY: layer.scaleY ?? 1,
+        angle: layer.rotation || 0,
+        flipX: Boolean(layer.flipX),
+        flipY: Boolean(layer.flipY),
+        opacity: layer.opacity ?? 1,
+        visible: layer.visible ?? true,
+        fill,
+        objectCaching: false,
+        selectable: !layer.locked,
+        evented: !layer.locked,
+      });
+      fillObj._layerId = layer.id;
+      fillObj._isFill = true;
+      this._objectMap.set(layer.id, fillObj);
+      this._canvas.add(fillObj);
+      fillObj.setCoords();
+      return;
+    }
+
     if (layer.type === 'shape') {
       const shapeObj = createFabricShape(layer);
       shapeObj._layerId = layer.id;
@@ -756,8 +894,8 @@ export class FabricAdapter {
       const layer = doc.layers[i];
       let obj = this._objectMap.get(layer.id);
 
-      // Need to load a new layer image, text, shape, or paint object
-      if (!obj && (layer.assetId || layer.type === 'text' || layer.type === 'shape' || layer.type === 'paint') && !this._loading.has(layer.id)) {
+      // Need to load a new layer image, text, shape, paint, or fill object
+      if (!obj && (layer.assetId || layer.type === 'text' || layer.type === 'shape' || layer.type === 'paint' || layer.type === 'fill') && !this._loading.has(layer.id)) {
         this._ensureLayerObject(layer).then(() => {
           this._syncLayers(this._store.getState().document, this._store.getState().comparingLayerId);
         });
@@ -811,7 +949,9 @@ export class FabricAdapter {
             this._canvas.setActiveObject(obj);
           }
         } else {
-          const fill = !layer.fill || layer.fill === 'none' ? 'transparent' : layer.fill;
+          const fill = isGradient(layer.fill)
+            ? createFabricGradient(layer.fill, layer.width || 100, layer.height || 100)
+            : (!layer.fill || layer.fill === 'none' ? 'transparent' : layer.fill);
           const hasStroke = Boolean(layer.stroke) && layer.stroke !== 'none' && layer.stroke !== 'transparent';
           const strokeWidth = layer.strokeWidth || 0;
           const stroke = hasStroke && strokeWidth > 0 ? layer.stroke : null;
@@ -821,6 +961,19 @@ export class FabricAdapter {
             strokeWidth,
           });
         }
+      }
+
+      if (obj._isFill) {
+        const w = Math.max(1, layer.width || doc.width);
+        const h = Math.max(1, layer.height || doc.height);
+        const fill = isGradient(layer.fill)
+          ? createFabricGradient(layer.fill, w, h)
+          : (!layer.fill || layer.fill === 'none' ? 'transparent' : layer.fill);
+        obj.set({
+          width: w,
+          height: h,
+          fill,
+        });
       }
 
       if (obj._isPaint) {
@@ -877,7 +1030,7 @@ export class FabricAdapter {
       obj.setCoords();
 
       // Sync adjustments to Fabric filters (for image layers only)
-      if (!obj._isText && !obj._isShape && !obj._isPaint) {
+      if (!obj._isText && !obj._isShape && !obj._isPaint && !obj._isFill) {
         const isComparing = comparingLayerId === layer.id;
         const adj = isComparing ? {} : (layer.adjustments || {});
         const adjKey = `${adj.brightness || 0}|${adj.contrast || 0}|${adj.saturation || 0}|${adj.blur || 0}|${Boolean(adj.grayscale)}|${Boolean(adj.sepia)}|${Boolean(adj.invert)}|${isComparing}`;
@@ -966,7 +1119,7 @@ export class FabricAdapter {
       this._canvas.defaultCursor = 'text';
       this._canvas.hoverCursor = 'text';
       this._canvas.setCursor('text');
-    } else if (tool === 'shape') {
+    } else if (tool === 'shape' || tool === 'bucket' || tool === 'eyedropper') {
       this._canvas.defaultCursor = 'crosshair';
       this._canvas.hoverCursor = 'crosshair';
       this._canvas.setCursor('crosshair');
@@ -976,6 +1129,14 @@ export class FabricAdapter {
       this._canvas.setCursor('default');
     }
     this._canvas.requestRenderAll();
+  }
+
+  setBucketSettings(settings) {
+    this._bucketSettings = { ...this._bucketSettings, ...settings };
+  }
+
+  getBucketSettings() {
+    return { ...this._bucketSettings };
   }
 
   setBrushSettings(settings) {

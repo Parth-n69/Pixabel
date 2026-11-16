@@ -60,7 +60,7 @@ export class ViewportController {
         ? 'text'
         : tool === 'shape'
         ? 'shape'
-        : tool === 'brush' || tool === 'eraser'
+        : tool === 'brush' || tool === 'eraser' || tool === 'bucket' || tool === 'eyedropper'
         ? tool
         : 'move';
     if (this._tool === 'hand') {
@@ -92,7 +92,13 @@ export class ViewportController {
           delete obj._savedEvented;
         }
       });
-    } else if (this._tool === 'shape' || this._tool === 'brush' || this._tool === 'eraser') {
+    } else if (
+      this._tool === 'shape' ||
+      this._tool === 'brush' ||
+      this._tool === 'eraser' ||
+      this._tool === 'bucket' ||
+      this._tool === 'eyedropper'
+    ) {
       this._canvas.defaultCursor = 'crosshair';
       this._canvas.hoverCursor = 'crosshair';
       this._canvas.setCursor('crosshair');

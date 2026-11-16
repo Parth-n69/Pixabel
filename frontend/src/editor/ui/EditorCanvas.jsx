@@ -24,7 +24,10 @@ export function EditorCanvas({
   activeShapeKind = 'rectangle',
   onSelectTool,
   brushSettings,
+  bucketSettings,
   zoom = 1,
+  onNewFillLayer,
+  onNewPaintLayer,
 }) {
   const containerRef = useRef(null);
   const fileInputRef = useRef(null);
@@ -112,6 +115,12 @@ export function EditorCanvas({
       adapterRef.current.setBrushSettings(brushSettings);
     }
   }, [brushSettings]);
+
+  useEffect(() => {
+    if (adapterRef.current && bucketSettings) {
+      adapterRef.current.setBucketSettings(bucketSettings);
+    }
+  }, [bucketSettings]);
 
   const handlePointerMove = (e) => {
     if (activeTool === 'brush' || activeTool === 'eraser') {
@@ -253,13 +262,33 @@ export function EditorCanvas({
               Drag and drop images here, paste with <kbd>Ctrl+V</kbd>, or choose an image file.
             </p>
 
-            <button
-              type="button"
-              className="editor-btn editor-btn--gold editor-btn--lg"
-              onClick={() => fileInputRef.current?.click()}
-            >
-              Browse Image Files
-            </button>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
+              <button
+                type="button"
+                className="editor-btn editor-btn--gold editor-btn--lg"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                Browse Image Files
+              </button>
+              {onNewFillLayer && (
+                <button
+                  type="button"
+                  className="editor-btn editor-btn--lg"
+                  onClick={() => onNewFillLayer('gradient')}
+                >
+                  + Fill Background
+                </button>
+              )}
+              {onNewPaintLayer && (
+                <button
+                  type="button"
+                  className="editor-btn editor-btn--lg"
+                  onClick={() => onNewPaintLayer()}
+                >
+                  + Paint Layer
+                </button>
+              )}
+            </div>
 
             <div className="editor-canvas-empty-presets">
               <span className="editor-canvas-empty-presets-label">Document Presets:</span>

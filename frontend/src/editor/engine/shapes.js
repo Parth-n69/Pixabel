@@ -13,6 +13,7 @@
  */
 
 import { Rect, Ellipse, Triangle, Line, Polygon, Path } from 'fabric';
+import { createFabricGradient, create2DGradient, isGradient } from './gradients.js';
 
 /**
  * Generate points for a regular polygon inscribed in a bounding box (0, 0, width, height).
@@ -205,7 +206,9 @@ export function createFabricShape(layer) {
   const width = Math.max(1, layer.width || 100);
   const height = Math.max(1, layer.height || 100);
 
-  const fill = !layer.fill || layer.fill === 'none' ? 'transparent' : layer.fill;
+  const fill = isGradient(layer.fill)
+    ? createFabricGradient(layer.fill, width, height)
+    : (!layer.fill || layer.fill === 'none' ? 'transparent' : layer.fill);
   const hasStroke = Boolean(layer.stroke) && layer.stroke !== 'none' && layer.stroke !== 'transparent';
   const strokeWidth = layer.strokeWidth || 0;
   const stroke = hasStroke && strokeWidth > 0 ? layer.stroke : null;
@@ -367,7 +370,7 @@ export function drawShapeLayerToCtx(ctx, layer) {
   const hasStroke = Boolean(stroke) && strokeWidth > 0 && stroke !== 'transparent' && stroke !== 'none';
 
   if (hasFill) {
-    ctx.fillStyle = fill;
+    ctx.fillStyle = create2DGradient(ctx, fill, w, h);
   }
   if (hasStroke) {
     ctx.strokeStyle = stroke;

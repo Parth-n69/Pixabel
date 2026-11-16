@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { createEditorStore } from '../document/store.js';
 import { createDefaultDocument, createDefaultLayer } from '../document/schema.js';
+import { createDefaultLinearGradient } from '../engine/gradients.js';
 import { AssetStore } from '../engine/assetStore.js';
 import { loadImageUrlIntoEditor } from '../engine/imageLoader.js';
 import { Storage } from '../../lib/storage.js';
@@ -66,6 +67,11 @@ export function EditorPage() {
   });
   const brushSettingsRef = useRef(brushSettings);
 
+  const [bucketSettings, setBucketSettings] = useState({
+    tolerance: 32,
+    contiguous: true,
+  });
+
   const autosaveTimerRef = useRef(null);
 
   const announce = useCallback((msg) => {
@@ -82,6 +88,14 @@ export function EditorPage() {
       const next = { ...prev, ...updates };
       brushSettingsRef.current = next;
       viewportRef.current?.adapter?.setBrushSettings(next);
+      return next;
+    });
+  }, []);
+
+  const handleUpdateBucketSettings = useCallback((updates) => {
+    setBucketSettings((prev) => {
+      const next = { ...prev, ...updates };
+      viewportRef.current?.adapter?.setBucketSettings(next);
       return next;
     });
   }, []);
@@ -103,6 +117,10 @@ export function EditorPage() {
           ? 'Brush tool active'
           : tool === 'eraser'
           ? 'Eraser tool active'
+          : tool === 'bucket'
+          ? 'Paint bucket tool active'
+          : tool === 'eyedropper'
+          ? 'Eyedropper tool active'
           : tool === 'text'
           ? 'Text tool active'
           : tool === 'shape'
@@ -152,6 +170,52 @@ export function EditorPage() {
     },
     [handleSelectTool, announce, showToast]
   );
+
+  const handleCreateFillLayer = useCallback(
+    (kind = 'gradient') => {
+      if (!storeRef.current) return;
+      const store = storeRef.current;
+      const doc = store.getState().document;
+
+      const fillCount = doc.layers.filter((l) => l.type === 'fill').length;
+      const name = `Fill Layer ${fillCount + 1}`;
+      const fill = kind === 'gradient' ? createDefaultLinearGradient() : '#1a1a1e';
+
+      const newLayer = createDefaultLayer({
+        type: 'fill',
+        name,
+        x: 0,
+        y: 0,
+        width: doc.width,
+        height: doc.height,
+        fill,
+      });
+
+      store.getState().dispatch({
+        type: 'addLayer',
+        payload: newLayer,
+      });
+
+      store.getState().setSelectedLayerId(newLayer.id);
+      handleSelectTool('move');
+      announce(`Created ${name}`);
+      showToast(`Created ${name}`, 'success');
+    },
+    [handleSelectTool, announce, showToast]
+  );
+
+  useEffect(() => {
+    const handleColorSampled = (e) => {
+      const { color } = e.detail || {};
+      if (color) {
+        handleUpdateBrushSettings({ color });
+        announce(`Sampled color ${color}`);
+        showToast(`Sampled color ${color}`, 'info');
+      }
+    };
+    window.addEventListener('pixabel:color-sampled', handleColorSampled);
+    return () => window.removeEventListener('pixabel:color-sampled', handleColorSampled);
+  }, [handleUpdateBrushSettings, announce, showToast]);
 
   useEffect(() => {
     const handleOfferEvent = (e) => {
@@ -354,6 +418,16 @@ export function EditorPage() {
         if (key === 'e' || key === 'E') {
           e.preventDefault();
           handleSelectTool('eraser');
+          return;
+        }
+        if (key === 'g' || key === 'G') {
+          e.preventDefault();
+          handleSelectTool('bucket');
+          return;
+        }
+        if (key === 'i' || key === 'I') {
+          e.preventDefault();
+          handleSelectTool('eyedropper');
           return;
         }
         if (key === 't' || key === 'T') {
@@ -654,7 +728,10 @@ export function EditorPage() {
         onRedo={handleRedo}
         brushSettings={brushSettings}
         onUpdateBrushSettings={handleUpdateBrushSettings}
+        bucketSettings={bucketSettings}
+        onUpdateBucketSettings={handleUpdateBucketSettings}
         onNewPaintLayer={() => handleCreatePaintLayer()}
+        onNewFillLayer={(kind) => handleCreateFillLayer(kind)}
       />
 
       <div className="editor-body">
@@ -668,7 +745,10 @@ export function EditorPage() {
             activeShapeKind={activeShapeKind}
             onSelectTool={handleSelectTool}
             brushSettings={brushSettings}
+            bucketSettings={bucketSettings}
             zoom={zoom}
+            onNewFillLayer={(kind) => handleCreateFillLayer(kind)}
+            onNewPaintLayer={() => handleCreatePaintLayer()}
           />
 
           <ZoomBar
@@ -787,6 +867,8 @@ export function EditorPage() {
                   brushSettings={brushSettings}
                   onUpdateBrushSettings={handleUpdateBrushSettings}
                   activeTool={activeTool}
+                  bucketSettings={bucketSettings}
+                  onUpdateBucketSettings={handleUpdateBucketSettings}
                 />
               </div>
             )}
@@ -802,6 +884,7 @@ export function EditorPage() {
                   store={storeRef.current}
                   assetStore={assetStoreRef.current}
                   onNewPaintLayer={() => handleCreatePaintLayer()}
+                  onNewFillLayer={(kind) => handleCreateFillLayer(kind)}
                 />
               </div>
             )}

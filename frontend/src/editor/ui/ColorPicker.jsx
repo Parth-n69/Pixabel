@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { getRecentColors, addRecentColor, subscribeRecentColors } from '../engine/colorManager.js';
 import './ColorPicker.css';
 
 const DEFAULT_SWATCHES = [
@@ -93,16 +94,13 @@ export function ColorPicker({
   const popoverRef = useRef(null);
   const triggerRef = useRef(null);
 
-  // Load recent colors from localStorage
+  // Load and subscribe to shared recent colors
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem(RECENT_COLORS_KEY);
-      if (saved) {
-        setRecentColors(JSON.parse(saved));
-      }
-    } catch {
-      // ignore
-    }
+    setRecentColors(getRecentColors());
+    const unsub = subscribeRecentColors((updated) => {
+      setRecentColors(updated);
+    });
+    return unsub;
   }, []);
 
   // Sync internal state when prop value changes
@@ -131,15 +129,7 @@ export function ColorPicker({
 
   const saveRecentColor = useCallback((color) => {
     if (!color || color === 'transparent') return;
-    setRecentColors((prev) => {
-      const next = [color, ...prev.filter((c) => c !== color)].slice(0, 12);
-      try {
-        localStorage.setItem(RECENT_COLORS_KEY, JSON.stringify(next));
-      } catch {
-        // ignore
-      }
-      return next;
-    });
+    addRecentColor(color);
   }, []);
 
   const handleHexChange = (e) => {

@@ -96,7 +96,10 @@ export function EditorToolbar({
   onRedo,
   brushSettings,
   onUpdateBrushSettings,
+  bucketSettings,
+  onUpdateBucketSettings,
   onNewPaintLayer,
+  onNewFillLayer,
 }) {
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
@@ -274,6 +277,36 @@ export function EditorToolbar({
         <button
           type="button"
           role="radio"
+          aria-checked={activeTool === 'bucket'}
+          className={`editor-btn editor-btn--icon ${activeTool === 'bucket' ? 'editor-btn--active' : ''}`}
+          onClick={() => onSelectTool?.('bucket')}
+          title="Paint bucket tool (G) — flood fill on paint layers"
+          aria-label="Paint bucket (G)"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="14" height="14">
+            <path d="M19 11l-8-8-8.5 8.5a2.12 2.12 0 0 0 0 3l5 5a2.12 2.12 0 0 0 3 0L19 11z" />
+            <path d="M5 2l5 5" />
+            <path d="M2 13h15" />
+            <path d="M22 20a2 2 0 1 1-4 0c0-1.6 2-3 2-3s2 1.4 2 3z" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          role="radio"
+          aria-checked={activeTool === 'eyedropper'}
+          className={`editor-btn editor-btn--icon ${activeTool === 'eyedropper' ? 'editor-btn--active' : ''}`}
+          onClick={() => onSelectTool?.('eyedropper')}
+          title="Eyedropper tool (I) — sample canvas color (or Alt+Click with Brush)"
+          aria-label="Eyedropper tool (I)"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="14" height="14">
+            <path d="m14 7 3 3" />
+            <path d="m2 22 5.5-1.5L21.1 6.9a2.1 2.1 0 0 0 0-3v0a2.1 2.1 0 0 0-3 0L4.5 17.5 3 23z" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          role="radio"
           aria-checked={activeTool === 'text'}
           className={`editor-btn editor-btn--icon ${activeTool === 'text' ? 'editor-btn--active' : ''}`}
           onClick={() => onSelectTool?.('text')}
@@ -422,6 +455,90 @@ export function EditorToolbar({
         </>
       )}
 
+      {/* ── Quick Bucket Options Bar (When active) ── */}
+      {activeTool === 'bucket' && bucketSettings && (
+        <>
+          <div className="editor-toolbar__separator" />
+          <div className="editor-toolbar__group" title="Paint bucket options">
+            <span style={{ fontSize: '12px', color: 'var(--text-secondary, #a1a1aa)', fontWeight: 500 }}>
+              Bucket:
+            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+              <span style={{ fontSize: '11px', color: 'var(--text-secondary, #a1a1aa)' }}>Tolerance</span>
+              <input
+                type="range"
+                min="0"
+                max="100"
+                value={bucketSettings.tolerance ?? 32}
+                onChange={(e) => onUpdateBucketSettings?.({ tolerance: Number(e.target.value) })}
+                style={{ width: '65px', accentColor: 'var(--accent-gold, #d4af37)', cursor: 'pointer' }}
+                title={`Tolerance: ${bucketSettings.tolerance ?? 32}`}
+              />
+              <span style={{ fontSize: '11px', minWidth: '24px', fontFamily: 'monospace' }}>
+                {bucketSettings.tolerance ?? 32}
+              </span>
+            </div>
+
+            <label style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '11px', color: 'var(--text-secondary, #a1a1aa)', cursor: 'pointer', marginLeft: '6px' }}>
+              <input
+                type="checkbox"
+                checked={bucketSettings.contiguous ?? true}
+                onChange={(e) => onUpdateBucketSettings?.({ contiguous: e.target.checked })}
+                style={{ accentColor: 'var(--accent-gold, #d4af37)' }}
+              />
+              <span>Contiguous</span>
+            </label>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginLeft: '6px' }}>
+              <input
+                type="color"
+                value={brushSettings?.color || '#d4af37'}
+                onChange={(e) => onUpdateBrushSettings?.({ color: e.target.value })}
+                style={{
+                  width: '20px',
+                  height: '20px',
+                  padding: 0,
+                  border: '1px solid rgba(255,255,255,0.3)',
+                  borderRadius: '50%',
+                  background: 'none',
+                  cursor: 'pointer',
+                }}
+                title={`Fill Color: ${brushSettings?.color || '#d4af37'}`}
+              />
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* ── Quick Eyedropper Status (When active) ── */}
+      {activeTool === 'eyedropper' && (
+        <>
+          <div className="editor-toolbar__separator" />
+          <div className="editor-toolbar__group" title="Eyedropper tool">
+            <span style={{ fontSize: '12px', color: 'var(--text-secondary, #a1a1aa)', fontWeight: 500 }}>
+              Sampled:
+            </span>
+            <div
+              style={{
+                width: '18px',
+                height: '18px',
+                borderRadius: '50%',
+                background: brushSettings?.color || '#d4af37',
+                border: '1px solid rgba(255,255,255,0.4)',
+                boxShadow: '0 0 4px rgba(0,0,0,0.5)',
+              }}
+              title={`Active sampled color: ${brushSettings?.color || '#d4af37'}`}
+            />
+            <span style={{ fontSize: '11px', fontFamily: 'monospace', color: 'var(--accent-gold, #d4af37)' }}>
+              {brushSettings?.color || '#d4af37'}
+            </span>
+            <span style={{ fontSize: '10px', color: 'var(--text-secondary, #71717a)', marginLeft: '4px' }}>
+              (Click canvas to sample)
+            </span>
+          </div>
+        </>
+      )}
+
       <div className="editor-toolbar__separator" />
 
       <div className="editor-toolbar__group">
@@ -489,6 +606,19 @@ export function EditorToolbar({
             <line x1="5" y1="12" x2="19" y2="12" />
           </svg>
           <span>+ Paint Layer</span>
+        </button>
+        <button
+          type="button"
+          className="editor-btn"
+          onClick={() => onNewFillLayer?.('gradient')}
+          title="Create a gradient or solid background fill layer covering the artboard"
+          aria-label="New Fill Layer"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="14" height="14">
+            <line x1="12" y1="5" x2="12" y2="19" />
+            <line x1="5" y1="12" x2="19" y2="12" />
+          </svg>
+          <span>+ Fill Layer</span>
         </button>
       </div>
 
