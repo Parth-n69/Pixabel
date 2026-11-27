@@ -14,6 +14,8 @@ import { commitPixelEdit } from '../document/store.js';
 import { createFabricGradient, isGradient } from './gradients.js';
 import { floodFill } from './floodFill.js';
 import { addRecentColor } from './colorManager.js';
+import { compileAdjustmentsLuts } from './lutEngine.js';
+import { CurvesLevelsLutFilter } from './lutFilter.js';
 
 export class FabricAdapter {
   /**
@@ -1033,11 +1035,21 @@ export class FabricAdapter {
       if (!obj._isText && !obj._isShape && !obj._isPaint && !obj._isFill) {
         const isComparing = comparingLayerId === layer.id;
         const adj = isComparing ? {} : (layer.adjustments || {});
-        const adjKey = `${adj.brightness || 0}|${adj.contrast || 0}|${adj.saturation || 0}|${adj.blur || 0}|${Boolean(adj.grayscale)}|${Boolean(adj.sepia)}|${Boolean(adj.invert)}|${isComparing}`;
+        const adjKey = `${adj.brightness || 0}|${adj.contrast || 0}|${adj.saturation || 0}|${adj.blur || 0}|${Boolean(adj.grayscale)}|${Boolean(adj.sepia)}|${Boolean(adj.invert)}|${JSON.stringify(adj.levels || null)}|${JSON.stringify(adj.curves || null)}|${isComparing}`;
         if (obj._lastAdjKey !== adjKey) {
           obj._lastAdjKey = adjKey;
           const filterList = [];
           if (!isComparing) {
+            const luts = compileAdjustmentsLuts(adj);
+            if (!luts.isIdentity) {
+              filterList.push(
+                new CurvesLevelsLutFilter({
+                  rLut: luts.r,
+                  gLut: luts.g,
+                  bLut: luts.b,
+                })
+              );
+            }
             if (adj.brightness) {
               filterList.push(new filters.Brightness({ brightness: adj.brightness / 100 }));
             }

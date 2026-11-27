@@ -6,6 +6,7 @@ import { createLayerId } from '../document/schema.js';
 import { loadFont, loadDocumentFonts } from './fonts.js';
 import { drawShapeLayerToCtx } from './shapes.js';
 import { create2DGradient } from './gradients.js';
+import { compileAdjustmentsLuts, applyLutsToImageData } from './lutEngine.js';
 
 /**
  * Check if an image exceeds maxDimension (4096px).
@@ -331,6 +332,24 @@ export function drawFillLayerToCtx(ctx, layer) {
   ctx.restore();
 }
 
+function getLutProcessedSource(img, adjustments) {
+  if (!adjustments) return img;
+  const luts = compileAdjustmentsLuts(adjustments);
+  if (luts.isIdentity) return img;
+  const w = img.naturalWidth || img.width || 1;
+  const h = img.naturalHeight || img.height || 1;
+  const off = document.createElement('canvas');
+  off.width = w;
+  off.height = h;
+  const offCtx = off.getContext('2d');
+  if (!offCtx) return img;
+  offCtx.drawImage(img, 0, 0);
+  const imgData = offCtx.getImageData(0, 0, w, h);
+  applyLutsToImageData(imgData, luts);
+  offCtx.putImageData(imgData, 0, 0);
+  return off;
+}
+
 export async function drawLayerToCtx(ctx, layer, assetStore) {
   if (!layer) return;
   if (layer.type === 'fill') {
@@ -379,7 +398,8 @@ export async function drawLayerToCtx(ctx, layer, assetStore) {
       const sy = (layer.scaleY ?? 1) * (layer.flipY ? -1 : 1);
       ctx.scale(sx, sy);
 
-      ctx.drawImage(img, 0, 0);
+      const sourceEl = getLutProcessedSource(img, layer.adjustments);
+      ctx.drawImage(sourceEl, 0, 0);
       ctx.restore();
       resolve();
     };
@@ -451,7 +471,8 @@ export async function getLayerDataUrl(layer, assetStore) {
         ctx.filter = filters.join(' ');
       }
 
-      ctx.drawImage(img, 0, 0);
+      const sourceEl = getLutProcessedSource(img, layer.adjustments);
+      ctx.drawImage(sourceEl, 0, 0);
       resolve(canvas.toDataURL('image/png'));
     };
     img.onerror = () => reject(new Error('Failed to load layer image'));

@@ -2,6 +2,38 @@
 
 export const SCHEMA_VERSION = 2;
 
+export const DEFAULT_LEVELS_CHANNEL = Object.freeze({
+  black: 0,
+  gamma: 1,
+  white: 255,
+});
+
+export const DEFAULT_LEVELS = Object.freeze({
+  rgb: { ...DEFAULT_LEVELS_CHANNEL },
+  r: { ...DEFAULT_LEVELS_CHANNEL },
+  g: { ...DEFAULT_LEVELS_CHANNEL },
+  b: { ...DEFAULT_LEVELS_CHANNEL },
+});
+
+export const DEFAULT_CURVES = Object.freeze({
+  rgb: [
+    { x: 0, y: 0 },
+    { x: 255, y: 255 },
+  ],
+  r: [
+    { x: 0, y: 0 },
+    { x: 255, y: 255 },
+  ],
+  g: [
+    { x: 0, y: 0 },
+    { x: 255, y: 255 },
+  ],
+  b: [
+    { x: 0, y: 0 },
+    { x: 255, y: 255 },
+  ],
+});
+
 export const DEFAULT_ADJUSTMENTS = Object.freeze({
   brightness: 0,
   contrast: 0,
@@ -23,6 +55,8 @@ export const DEFAULT_ADJUSTMENTS = Object.freeze({
   grayscale: false,
   sepia: false,
   invert: false,
+  levels: DEFAULT_LEVELS,
+  curves: DEFAULT_CURVES,
 });
 
 export const DEFAULT_LAYER_BASE = Object.freeze({
@@ -145,7 +179,26 @@ export function createDefaultLayer(overrides = {}) {
 
   // Ensure default adjustments are merged
   if (overrides.adjustments) {
-    layer.adjustments = { ...DEFAULT_ADJUSTMENTS, ...overrides.adjustments };
+    layer.adjustments = {
+      ...DEFAULT_ADJUSTMENTS,
+      ...overrides.adjustments,
+      levels: overrides.adjustments.levels
+        ? {
+            rgb: { ...DEFAULT_LEVELS_CHANNEL, ...(overrides.adjustments.levels.rgb || {}) },
+            r: { ...DEFAULT_LEVELS_CHANNEL, ...(overrides.adjustments.levels.r || {}) },
+            g: { ...DEFAULT_LEVELS_CHANNEL, ...(overrides.adjustments.levels.g || {}) },
+            b: { ...DEFAULT_LEVELS_CHANNEL, ...(overrides.adjustments.levels.b || {}) },
+          }
+        : DEFAULT_LEVELS,
+      curves: overrides.adjustments.curves
+        ? {
+            rgb: overrides.adjustments.curves.rgb || DEFAULT_CURVES.rgb,
+            r: overrides.adjustments.curves.r || DEFAULT_CURVES.r,
+            g: overrides.adjustments.curves.g || DEFAULT_CURVES.g,
+            b: overrides.adjustments.curves.b || DEFAULT_CURVES.b,
+          }
+        : DEFAULT_CURVES,
+    };
   }
 
   // Ensure shape and shapeKind stay in sync if shape layer
@@ -166,10 +219,10 @@ export function createDefaultLayer(overrides = {}) {
   // Reserved fields check
   layer.mask = overrides.mask
     ? {
-        assetId: overrides.mask.assetId ?? null,
-        enabled: overrides.mask.enabled ?? true,
-        inverted: Boolean(overrides.mask.inverted),
-      }
+      assetId: overrides.mask.assetId ?? null,
+      enabled: overrides.mask.enabled ?? true,
+      inverted: Boolean(overrides.mask.inverted),
+    }
     : null;
   layer.clipToBelow = Boolean(overrides.clipToBelow);
 
@@ -229,10 +282,10 @@ export function migrate(doc) {
       // Ensure reserved fields exist
       mask: rawLayer.mask
         ? {
-            assetId: rawLayer.mask.assetId ?? null,
-            enabled: rawLayer.mask.enabled ?? true,
-            inverted: Boolean(rawLayer.mask.inverted),
-          }
+          assetId: rawLayer.mask.assetId ?? null,
+          enabled: rawLayer.mask.enabled ?? true,
+          inverted: Boolean(rawLayer.mask.inverted),
+        }
         : null,
       clipToBelow: Boolean(rawLayer.clipToBelow),
       // Ensure adjustments

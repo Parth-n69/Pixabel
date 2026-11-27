@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef, useCallback } from 'react';
+import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { DEFAULT_ADJUSTMENTS, createLayerId } from '../document/schema.js';
 import { editImage } from '../../lib/api.js';
 import { getLayerDataUrl } from '../engine/imageLoader.js';
@@ -6,6 +6,14 @@ import { AVAILABLE_FONTS, loadFont } from '../engine/fonts.js';
 import { ColorPicker } from './ColorPicker.jsx';
 import { isGradient, createDefaultLinearGradient } from '../engine/gradients.js';
 import { GradientEditor } from './GradientEditor.jsx';
+import {
+  compileAdjustmentsLuts,
+  computeHistogram,
+  computeAdjustedHistogram,
+} from '../engine/lutEngine.js';
+import { HistogramWidget } from './HistogramWidget.jsx';
+import { LevelsEditor } from './LevelsEditor.jsx';
+import { CurvesEditor } from './CurvesEditor.jsx';
 
 const BLEND_MODES = [
   'normal',
@@ -66,6 +74,8 @@ export function PropertiesPanel({
   const pendingOpacityRef = useRef(null);
   const [draggingOpacity, setDraggingOpacity] = useState(null);
   const [draggingAdjustments, setDraggingAdjustments] = useState({});
+  const [adjTab, setAdjTab] = useState('basic'); // 'basic' | 'levels' | 'curves'
+  const [origPixels, setOrigPixels] = useState(null);
 
   // Subscribe to store: extract selected layer's relevant properties
   useEffect(() => {
@@ -95,7 +105,9 @@ export function PropertiesPanel({
           prevAdj.blur === adj.blur &&
           prevAdj.grayscale === adj.grayscale &&
           prevAdj.sepia === adj.sepia &&
-          prevAdj.invert === adj.invert;
+          prevAdj.invert === adj.invert &&
+          prevAdj.levels === adj.levels &&
+          prevAdj.curves === adj.curves;
 
         const textEqual =
           l.type !== 'text' ||
@@ -211,6 +223,52 @@ export function PropertiesPanel({
     (action) => store.getState().dispatch(action),
     [store],
   );
+
+  // Sample downscaled original asset pixels for live Histogram & Auto Levels
+  const activeAssetId = layer?.type === 'image' ? layer.assetId : null;
+  useEffect(() => {
+    if (!activeAssetId || !assetStore) {
+      setOrigPixels(null);
+      return;
+    }
+    const url = assetStore.getUrl(activeAssetId);
+    if (!url) {
+      setOrigPixels(null);
+      return;
+    }
+    let cancelled = false;
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      if (cancelled) return;
+      const w = img.naturalWidth || img.width || 1;
+      const h = img.naturalHeight || img.height || 1;
+      const scale = Math.min(1, 256 / Math.max(w, h));
+      const sw = Math.max(1, Math.round(w * scale));
+      const sh = Math.max(1, Math.round(h * scale));
+      const off = document.createElement('canvas');
+      off.width = sw;
+      off.height = sh;
+      const ctx = off.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(img, 0, 0, sw, sh);
+        const data = ctx.getImageData(0, 0, sw, sh).data;
+        setOrigPixels(data);
+      }
+    };
+    img.src = url;
+    return () => {
+      cancelled = true;
+    };
+  }, [activeAssetId, assetStore]);
+
+  const originalHistogram = useMemo(() => computeHistogram(origPixels), [origPixels]);
+  const adjustedHistogram = useMemo(() => {
+    const adjObj = layer?.adjustments;
+    if (!origPixels || !adjObj) return originalHistogram;
+    const luts = compileAdjustmentsLuts(adjObj);
+    return computeAdjustedHistogram(origPixels, luts);
+  }, [origPixels, originalHistogram, layer?.adjustments]);
 
   // ── Unified Slider Gesture Coalescing & rAF Throttling ──
 
@@ -2017,7 +2075,79 @@ export function PropertiesPanel({
             </div>
           </div>
 
-          {/* Brightness */}
+          {/* Live Histogram */}
+          <div style={{ marginTop: '8px', marginBottom: '10px' }}>
+            <HistogramWidget histogram={adjustedHistogram} />
+          </div>
+
+          {/* Sub-tabs: Basic | Levels | Curves */}
+          <div className="cl-subtabs" role="tablist" aria-label="Adjustment mode">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={adjTab === 'basic'}
+              className={`cl-subtab ${adjTab === 'basic' ? 'cl-subtab--active' : ''}`}
+              onClick={() => setAdjTab('basic')}
+            >
+              Basic
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={adjTab === 'levels'}
+              className={`cl-subtab ${adjTab === 'levels' ? 'cl-subtab--active' : ''}`}
+              onClick={() => setAdjTab('levels')}
+            >
+              Levels
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={adjTab === 'curves'}
+              className={`cl-subtab ${adjTab === 'curves' ? 'cl-subtab--active' : ''}`}
+              onClick={() => setAdjTab('curves')}
+            >
+              Curves
+            </button>
+          </div>
+
+          {adjTab === 'levels' && (
+            <LevelsEditor
+              levels={adj.levels}
+              originalHistogram={originalHistogram}
+              disabled={isDisabled}
+              onGestureStart={handleSliderPointerDown}
+              onGestureEnd={handleSliderPointerUp}
+              onChange={(nextLevels) => {
+                dispatch({
+                  type: 'setAdjustments',
+                  layerId: layer.id,
+                  adjustments: { levels: nextLevels },
+                });
+              }}
+            />
+          )}
+
+          {adjTab === 'curves' && (
+            <CurvesEditor
+              curves={adj.curves}
+              histogram={adjustedHistogram}
+              disabled={isDisabled}
+              onGestureStart={handleSliderPointerDown}
+              onGestureEnd={handleSliderPointerUp}
+              onChange={(nextCurves) => {
+                dispatch({
+                  type: 'setAdjustments',
+                  layerId: layer.id,
+                  adjustments: { curves: nextCurves },
+                });
+              }}
+            />
+          )}
+
+          {adjTab === 'basic' && (
+            <>
+              {/* Brightness */}
           <div className="props-panel__adj-item">
             <div className="props-panel__adj-title-row">
               <label className="props-panel__adj-label" htmlFor="pp-adj-brightness">
@@ -2142,6 +2272,8 @@ export function PropertiesPanel({
               Invert
             </button>
           </div>
+            </>
+          )}
 
           {/* Compare Layer Adjustments (Hold) */}
           <div style={{ marginTop: '10px' }}>
