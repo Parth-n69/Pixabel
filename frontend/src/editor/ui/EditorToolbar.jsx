@@ -100,12 +100,23 @@ export function EditorToolbar({
   onUpdateBucketSettings,
   onNewPaintLayer,
   onNewFillLayer,
+  onSelectAll,
+  onDeselect,
+  onInvertSelection,
+  onFillSelection,
+  onClearSelection,
+  onLayerViaCopy,
 }) {
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
+  const [hasSelection, setHasSelection] = useState(false);
   const [isComparingSession, setIsComparingSession] = useState(false);
   const [isShapeMenuOpen, setIsShapeMenuOpen] = useState(false);
+  const [isSelectMenuOpen, setIsSelectMenuOpen] = useState(false);
+  const [isLassoMenuOpen, setIsLassoMenuOpen] = useState(false);
   const shapeMenuRef = useRef(null);
+  const selectMenuRef = useRef(null);
+  const lassoMenuRef = useRef(null);
   const [docSize, setDocSize] = useState({
     width: store.getState().document.width,
     height: store.getState().document.height,
@@ -113,22 +124,30 @@ export function EditorToolbar({
   const fileInputRef = useRef(null);
 
   useEffect(() => {
-    if (!isShapeMenuOpen) return;
+    if (!isShapeMenuOpen && !isSelectMenuOpen && !isLassoMenuOpen) return;
     const handleClickOutside = (e) => {
       if (shapeMenuRef.current && !shapeMenuRef.current.contains(e.target)) {
         setIsShapeMenuOpen(false);
       }
+      if (selectMenuRef.current && !selectMenuRef.current.contains(e.target)) {
+        setIsSelectMenuOpen(false);
+      }
+      if (lassoMenuRef.current && !lassoMenuRef.current.contains(e.target)) {
+        setIsLassoMenuOpen(false);
+      }
     };
     window.addEventListener('mousedown', handleClickOutside);
     return () => window.removeEventListener('mousedown', handleClickOutside);
-  }, [isShapeMenuOpen]);
+  }, [isShapeMenuOpen, isSelectMenuOpen, isLassoMenuOpen]);
 
   useEffect(() => {
     const update = (state) => {
       const nextCanUndo = state._undoStack.length > 0;
       const nextCanRedo = state._redoStack.length > 0;
+      const nextHasSel = Boolean(state.selection);
       setCanUndo((prev) => (prev === nextCanUndo ? prev : nextCanUndo));
       setCanRedo((prev) => (prev === nextCanRedo ? prev : nextCanRedo));
+      setHasSelection((prev) => (prev === nextHasSel ? prev : nextHasSel));
       setIsComparingSession((prev) => (prev === state.isComparingSession ? prev : state.isComparingSession));
       setDocSize((prev) => {
         if (prev.width === state.document.width && prev.height === state.document.height) {
@@ -230,6 +249,150 @@ export function EditorToolbar({
             <path d="M18 11V6a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v3M14 9V4a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v7M10 11V6a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v8M6 14v-2a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v6a7 7 0 0 0 7 7h4a7 7 0 0 0 7-7v-6a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2" />
           </svg>
         </button>
+        {/* Marquee Selection (M): Rectangle / Ellipse */}
+        <div className="editor-toolbar__menu-wrapper" ref={selectMenuRef}>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={activeTool === 'select-rect' || activeTool === 'select-ellipse'}
+            className={`editor-btn editor-btn--icon ${
+              activeTool === 'select-rect' || activeTool === 'select-ellipse' ? 'editor-btn--active' : ''
+            }`}
+            onClick={() => {
+              if (activeTool === 'select-rect' || activeTool === 'select-ellipse') {
+                setIsSelectMenuOpen((prev) => !prev);
+              } else {
+                onSelectTool?.('select-rect');
+              }
+            }}
+            title="Marquee Selection (M) — Shift adds, Alt subtracts, Shift+Alt intersects"
+            aria-label="Marquee Selection (M)"
+          >
+            {activeTool === 'select-ellipse' ? (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeDasharray="3 3" width="14" height="14">
+                <circle cx="12" cy="12" r="9" />
+              </svg>
+            ) : (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeDasharray="3 3" width="14" height="14">
+                <rect x="3" y="4" width="18" height="16" rx="1" />
+              </svg>
+            )}
+          </button>
+          <button
+            type="button"
+            className="editor-btn props-panel__tiny-btn"
+            style={{ padding: '0 4px', height: '28px', minWidth: '14px', marginLeft: '-2px' }}
+            onClick={() => setIsSelectMenuOpen((prev) => !prev)}
+            title="Choose marquee shape"
+            aria-label="Choose marquee shape"
+            aria-expanded={isSelectMenuOpen}
+          >
+            <svg width="8" height="8" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M7 10l5 5 5-5z" />
+            </svg>
+          </button>
+          {isSelectMenuOpen && (
+            <div className="editor-toolbar__shape-menu" role="menu">
+              <button
+                type="button"
+                role="menuitem"
+                className={`editor-toolbar__shape-item ${
+                  activeTool === 'select-rect' ? 'editor-toolbar__shape-item--active' : ''
+                }`}
+                onClick={() => {
+                  onSelectTool?.('select-rect');
+                  setIsSelectMenuOpen(false);
+                }}
+              >
+                <span>Rectangle Marquee (M)</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className={`editor-toolbar__shape-item ${
+                  activeTool === 'select-ellipse' ? 'editor-toolbar__shape-item--active' : ''
+                }`}
+                onClick={() => {
+                  onSelectTool?.('select-ellipse');
+                  setIsSelectMenuOpen(false);
+                }}
+              >
+                <span>Elliptical Marquee</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Lasso Selection (L): Freehand / Polygonal */}
+        <div className="editor-toolbar__menu-wrapper" ref={lassoMenuRef}>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={activeTool === 'select-lasso' || activeTool === 'select-poly'}
+            className={`editor-btn editor-btn--icon ${
+              activeTool === 'select-lasso' || activeTool === 'select-poly' ? 'editor-btn--active' : ''
+            }`}
+            onClick={() => {
+              if (activeTool === 'select-lasso' || activeTool === 'select-poly') {
+                setIsLassoMenuOpen((prev) => !prev);
+              } else {
+                onSelectTool?.('select-lasso');
+              }
+            }}
+            title="Lasso Selection (L) — Freehand or Polygonal"
+            aria-label="Lasso Selection (L)"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="14" height="14">
+              <path d="M7 22a5 5 0 0 1-2-4" />
+              <path d="M3.3 14A6.8 6.8 0 0 1 2 10c0-4.4 4.5-8 10-8s10 3.6 10 8-4.5 8-10 8a12 12 0 0 1-5-1" />
+              <circle cx="5" cy="18" r="2" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="editor-btn props-panel__tiny-btn"
+            style={{ padding: '0 4px', height: '28px', minWidth: '14px', marginLeft: '-2px' }}
+            onClick={() => setIsLassoMenuOpen((prev) => !prev)}
+            title="Choose lasso mode"
+            aria-label="Choose lasso mode"
+            aria-expanded={isLassoMenuOpen}
+          >
+            <svg width="8" height="8" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M7 10l5 5 5-5z" />
+            </svg>
+          </button>
+          {isLassoMenuOpen && (
+            <div className="editor-toolbar__shape-menu" role="menu">
+              <button
+                type="button"
+                role="menuitem"
+                className={`editor-toolbar__shape-item ${
+                  activeTool === 'select-lasso' ? 'editor-toolbar__shape-item--active' : ''
+                }`}
+                onClick={() => {
+                  onSelectTool?.('select-lasso');
+                  setIsLassoMenuOpen(false);
+                }}
+              >
+                <span>Freehand Lasso (L)</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className={`editor-toolbar__shape-item ${
+                  activeTool === 'select-poly' ? 'editor-toolbar__shape-item--active' : ''
+                }`}
+                onClick={() => {
+                  onSelectTool?.('select-poly');
+                  setIsLassoMenuOpen(false);
+                }}
+              >
+                <span>Polygonal Lasso</span>
+              </button>
+            </div>
+          )}
+        </div>
+
         <button
           type="button"
           role="radio"
@@ -535,6 +698,71 @@ export function EditorToolbar({
             <span style={{ fontSize: '10px', color: 'var(--text-secondary, #71717a)', marginLeft: '4px' }}>
               (Click canvas to sample)
             </span>
+          </div>
+        </>
+      )}
+
+      {/* ── Selection Actions Bar (when selection active or selection tool active) ── */}
+      {(hasSelection ||
+        activeTool === 'select-rect' ||
+        activeTool === 'select-ellipse' ||
+        activeTool === 'select-lasso' ||
+        activeTool === 'select-poly') && (
+        <>
+          <div className="editor-toolbar__separator" />
+          <div className="editor-toolbar__group" title="Selection commands">
+            <button
+              type="button"
+              className="editor-btn"
+              onClick={() => onSelectAll?.()}
+              title="Select All (Ctrl+A)"
+            >
+              All
+            </button>
+            <button
+              type="button"
+              className="editor-btn"
+              disabled={!hasSelection}
+              onClick={() => onDeselect?.()}
+              title="Deselect (Ctrl+Shift+A or Esc)"
+            >
+              Deselect
+            </button>
+            <button
+              type="button"
+              className="editor-btn"
+              onClick={() => onInvertSelection?.()}
+              title="Invert Selection (Ctrl+Shift+I)"
+            >
+              Invert
+            </button>
+            <button
+              type="button"
+              className="editor-btn"
+              disabled={!hasSelection}
+              onClick={() => onFillSelection?.()}
+              title="Fill selection on paint layer with active color"
+            >
+              Fill
+            </button>
+            <button
+              type="button"
+              className="editor-btn"
+              disabled={!hasSelection}
+              onClick={() => onClearSelection?.()}
+              title="Clear selected pixels on paint layer (Delete)"
+            >
+              Clear
+            </button>
+            <button
+              type="button"
+              className="editor-btn"
+              disabled={!hasSelection}
+              onClick={() => onLayerViaCopy?.()}
+              title="Copy selected pixels into a new layer (Ctrl+J)"
+            >
+              Copy Layer
+            </button>
           </div>
         </>
       )}

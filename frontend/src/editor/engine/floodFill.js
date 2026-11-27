@@ -36,6 +36,21 @@ export function floodFill(ctx, startX, startY, fillColor, options = {}) {
 
   const tolerance = Math.max(0, Math.min(100, options.tolerance ?? 32));
   const contiguous = options.contiguous ?? true;
+  const selection = options.selection || null;
+  const ox = Math.round(options.layerX || 0);
+  const oy = Math.round(options.layerY || 0);
+
+  const getSelAlpha = (x, y) => {
+    if (!selection || !selection.mask) return 255;
+    const ax = x + ox;
+    const ay = y + oy;
+    if (ax < 0 || ax >= selection.width || ay < 0 || ay >= selection.height) return 0;
+    return selection.mask[ay * selection.width + ax];
+  };
+
+  if (getSelAlpha(sx, sy) === 0) {
+    return { minX: sx, minY: sy, maxX: sx, maxY: sy, pixelsChanged: 0 };
+  }
 
   // Max Euclidean distance is sqrt(255^2 * 4) = 510
   const threshold = (tolerance / 100) * 510;
@@ -69,6 +84,22 @@ export function floodFill(ctx, startX, startY, fillColor, options = {}) {
     return Math.sqrt(dr * dr + dg * dg + db * db + da * da) <= threshold;
   }
 
+  function writePixel(idx, selAlpha) {
+    if (selAlpha >= 255) {
+      data[idx] = fr;
+      data[idx + 1] = fg;
+      data[idx + 2] = fb;
+      data[idx + 3] = fa;
+    } else if (selAlpha > 0) {
+      const a = selAlpha / 255;
+      const inv = 1 - a;
+      data[idx] = Math.round(data[idx] * inv + fr * a);
+      data[idx + 1] = Math.round(data[idx + 1] * inv + fg * a);
+      data[idx + 2] = Math.round(data[idx + 2] * inv + fb * a);
+      data[idx + 3] = Math.round(data[idx + 3] * inv + fa * a);
+    }
+  }
+
   let minX = w;
   let minY = h;
   let maxX = -1;
@@ -76,15 +107,14 @@ export function floodFill(ctx, startX, startY, fillColor, options = {}) {
   let pixelsChanged = 0;
 
   if (!contiguous) {
-    // Non-contiguous mode: replace ALL matching pixels across canvas
+    // Non-contiguous mode: replace ALL matching pixels across canvas (within selection)
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
+        const m = getSelAlpha(x, y);
+        if (m === 0) continue;
         const idx = (y * w + x) * 4;
         if (matches(data[idx], data[idx + 1], data[idx + 2], data[idx + 3])) {
-          data[idx] = fr;
-          data[idx + 1] = fg;
-          data[idx + 2] = fb;
-          data[idx + 3] = fa;
+          writePixel(idx, m);
           pixelsChanged++;
           if (x < minX) minX = x;
           if (x > maxX) maxX = x;
@@ -109,11 +139,9 @@ export function floodFill(ctx, startX, startY, fillColor, options = {}) {
       const cx = queue[head++];
       const cy = queue[head++];
       const idx = (cy * w + cx) * 4;
+      const m = getSelAlpha(cx, cy);
 
-      data[idx] = fr;
-      data[idx + 1] = fg;
-      data[idx + 2] = fb;
-      data[idx + 3] = fa;
+      writePixel(idx, m);
       pixelsChanged++;
 
       if (cx < minX) minX = cx;
@@ -128,7 +156,7 @@ export function floodFill(ctx, startX, startY, fillColor, options = {}) {
       const nDown = cy + 1;
 
       // Left
-      if (nLeft >= 0) {
+      if (nLeft >= 0 && getSelAlpha(nLeft, cy) > 0) {
         const p = cy * w + nLeft;
         if (!visited[p]) {
           visited[p] = 1;
@@ -141,7 +169,7 @@ export function floodFill(ctx, startX, startY, fillColor, options = {}) {
       }
 
       // Right
-      if (nRight < w) {
+      if (nRight < w && getSelAlpha(nRight, cy) > 0) {
         const p = cy * w + nRight;
         if (!visited[p]) {
           visited[p] = 1;
@@ -154,7 +182,7 @@ export function floodFill(ctx, startX, startY, fillColor, options = {}) {
       }
 
       // Up
-      if (nUp >= 0) {
+      if (nUp >= 0 && getSelAlpha(cx, nUp) > 0) {
         const p = nUp * w + cx;
         if (!visited[p]) {
           visited[p] = 1;
@@ -167,7 +195,7 @@ export function floodFill(ctx, startX, startY, fillColor, options = {}) {
       }
 
       // Down
-      if (nDown < h) {
+      if (nDown < h && getSelAlpha(cx, nDown) > 0) {
         const p = nDown * w + cx;
         if (!visited[p]) {
           visited[p] = 1;

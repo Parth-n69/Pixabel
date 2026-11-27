@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { createEditorStore } from '../document/store.js';
 import { createDefaultDocument, createDefaultLayer } from '../document/schema.js';
 import { createDefaultLinearGradient } from '../engine/gradients.js';
+import { selectAllMask, invertSelectionMask } from '../engine/selectionEngine.js';
 import { AssetStore } from '../engine/assetStore.js';
 import { loadImageUrlIntoEditor } from '../engine/imageLoader.js';
 import { Storage } from '../../lib/storage.js';
@@ -121,6 +122,14 @@ export function EditorPage() {
           ? 'Paint bucket tool active'
           : tool === 'eyedropper'
           ? 'Eyedropper tool active'
+          : tool === 'select-rect'
+          ? 'Rectangle marquee selection tool active'
+          : tool === 'select-ellipse'
+          ? 'Ellipse marquee selection tool active'
+          : tool === 'select-lasso'
+          ? 'Freehand lasso selection tool active'
+          : tool === 'select-poly'
+          ? 'Polygonal lasso selection tool active'
           : tool === 'text'
           ? 'Text tool active'
           : tool === 'shape'
@@ -130,6 +139,47 @@ export function EditorPage() {
     },
     [announce, handleUpdateBrushSettings]
   );
+
+  const handleSelectAll = useCallback(() => {
+    if (!storeRef.current) return;
+    const doc = storeRef.current.getState().document;
+    storeRef.current.getState().setSelection(selectAllMask(doc.width, doc.height));
+    announce('Selected all');
+  }, [announce]);
+
+  const handleDeselect = useCallback(() => {
+    if (!storeRef.current) return;
+    if (storeRef.current.getState().selection) {
+      storeRef.current.getState().setSelection(null);
+      announce('Selection cleared');
+    }
+  }, [announce]);
+
+  const handleInvertSelection = useCallback(() => {
+    if (!storeRef.current) return;
+    const state = storeRef.current.getState();
+    const doc = state.document;
+    const inverted = invertSelectionMask(state.selection, doc.width, doc.height);
+    state.setSelection(inverted);
+    announce('Selection inverted');
+  }, [announce]);
+
+  const handleFillSelection = useCallback(() => {
+    const ok = viewportRef.current?.adapter?.fillSelection(
+      brushSettingsRef.current?.color || '#d4af37'
+    );
+    if (ok) announce('Filled selection');
+  }, [announce]);
+
+  const handleClearSelection = useCallback(() => {
+    const ok = viewportRef.current?.adapter?.clearSelection();
+    if (ok) announce('Cleared selected pixels');
+  }, [announce]);
+
+  const handleLayerViaCopy = useCallback(async () => {
+    const ok = await viewportRef.current?.adapter?.layerViaCopy();
+    if (ok) announce('Copied selection to new layer');
+  }, [announce]);
 
   const handleCreatePaintLayer = useCallback(
     (aboveLayerId = null) => {
@@ -317,7 +367,7 @@ export function EditorPage() {
         return;
       }
 
-      // 3. Duplicate: Ctrl+D
+      // 3. Duplicate: Ctrl+D (stays Duplicate Layer)
       if (cmdOrCtrl && (key === 'd' || key === 'D')) {
         e.preventDefault();
         const selId = store.getState().selectedLayerId;
@@ -337,15 +387,46 @@ export function EditorPage() {
         return;
       }
 
-      // 4. Delete: Delete or Backspace
+      // 3b. Selection shortcuts: Ctrl+A (Select All), Ctrl+Shift+A (Deselect), Ctrl+Shift+I (Invert), Ctrl+J (Layer via Copy)
+      if (cmdOrCtrl && !e.shiftKey && (key === 'a' || key === 'A')) {
+        e.preventDefault();
+        handleSelectAll();
+        return;
+      }
+      if (cmdOrCtrl && e.shiftKey && (key === 'a' || key === 'A')) {
+        e.preventDefault();
+        handleDeselect();
+        return;
+      }
+      if (cmdOrCtrl && e.shiftKey && (key === 'i' || key === 'I')) {
+        e.preventDefault();
+        handleInvertSelection();
+        return;
+      }
+      if (cmdOrCtrl && !e.shiftKey && (key === 'j' || key === 'J')) {
+        e.preventDefault();
+        handleLayerViaCopy();
+        return;
+      }
+      if (key === 'Escape' && store.getState().selection) {
+        e.preventDefault();
+        handleDeselect();
+        return;
+      }
+
+      // 4. Delete: Clear selected pixels on paint layer if selection active, else Delete layer
       if (key === 'Delete' || key === 'Backspace') {
         const selId = store.getState().selectedLayerId;
         if (selId) {
           const layer = store.getState().document.layers.find((l) => l.id === selId);
           if (layer && !layer.locked) {
             e.preventDefault();
-            store.getState().dispatch({ type: 'deleteLayer', layerId: selId });
-            announce(`Layer deleted: ${layer.name}`);
+            if (store.getState().selection && layer.type === 'paint') {
+              handleClearSelection();
+            } else {
+              store.getState().dispatch({ type: 'deleteLayer', layerId: selId });
+              announce(`Layer deleted: ${layer.name}`);
+            }
           }
         }
         return;
@@ -398,6 +479,16 @@ export function EditorPage() {
         if (key === 'v' || key === 'V') {
           e.preventDefault();
           handleSelectTool('move');
+          return;
+        }
+        if (key === 'm' || key === 'M') {
+          e.preventDefault();
+          handleSelectTool('select-rect');
+          return;
+        }
+        if (key === 'l' || key === 'L') {
+          e.preventDefault();
+          handleSelectTool('select-lasso');
           return;
         }
         if (key === 'h' || key === 'H') {
@@ -498,7 +589,17 @@ export function EditorPage() {
       window.removeEventListener('keydown', handleKeyDown);
       if (nudgeDebounceTimer) clearTimeout(nudgeDebounceTimer);
     };
-  }, [ready, announce, handleSelectTool, handleUpdateBrushSettings]);
+  }, [
+    ready,
+    announce,
+    handleSelectTool,
+    handleUpdateBrushSettings,
+    handleSelectAll,
+    handleDeselect,
+    handleInvertSelection,
+    handleClearSelection,
+    handleLayerViaCopy,
+  ]);
 
   // Track layer count for tab badge
   useEffect(() => {
@@ -732,6 +833,12 @@ export function EditorPage() {
         onUpdateBucketSettings={handleUpdateBucketSettings}
         onNewPaintLayer={() => handleCreatePaintLayer()}
         onNewFillLayer={(kind) => handleCreateFillLayer(kind)}
+        onSelectAll={handleSelectAll}
+        onDeselect={handleDeselect}
+        onInvertSelection={handleInvertSelection}
+        onFillSelection={handleFillSelection}
+        onClearSelection={handleClearSelection}
+        onLayerViaCopy={handleLayerViaCopy}
       />
 
       <div className="editor-body">

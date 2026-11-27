@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { FabricAdapter } from '../engine/adapter.js';
 import { ViewportController } from '../engine/viewport.js';
 import { loadImageIntoEditor } from '../engine/imageLoader.js';
+import { extractSelectionContourSegments } from '../engine/selectionEngine.js';
 import { CropOverlay } from './CropOverlay.jsx';
 
 const PRESETS = [
@@ -32,6 +33,9 @@ export function EditorCanvas({
   const containerRef = useRef(null);
   const fileInputRef = useRef(null);
   const adapterRef = useRef(null);
+  const antsCanvasRef = useRef(null);
+  const contourSegmentsRef = useRef(new Float32Array(0));
+  const selectionPreviewRef = useRef(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [isComparingSession, setIsComparingSession] = useState(false);
   const [cursorPos, setCursorPos] = useState({ x: 0, y: 0, visible: false });
@@ -121,6 +125,135 @@ export function EditorCanvas({
       adapterRef.current.setBucketSettings(bucketSettings);
     }
   }, [bucketSettings]);
+
+  // ── Marching-Ants Overlay & Live Selection Preview ───────
+  useEffect(() => {
+    let lastSelection = store.getState().selection;
+    contourSegmentsRef.current = extractSelectionContourSegments(lastSelection);
+
+    const unsub = store.subscribe((state) => {
+      if (state.selection !== lastSelection) {
+        lastSelection = state.selection;
+        contourSegmentsRef.current = extractSelectionContourSegments(lastSelection);
+      }
+    });
+
+    const handlePreview = (e) => {
+      selectionPreviewRef.current = e.detail || null;
+    };
+    window.addEventListener('pixabel:selection-preview', handlePreview);
+
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+
+    let rafId = null;
+    let dashOffset = 0;
+
+    const renderAnts = () => {
+      const overlay = antsCanvasRef.current;
+      const container = containerRef.current;
+      const fabricCanvas = adapterRef.current?.canvas;
+
+      if (overlay && container && fabricCanvas) {
+        const w = Math.max(1, container.clientWidth);
+        const h = Math.max(1, container.clientHeight);
+        if (overlay.width !== w || overlay.height !== h) {
+          overlay.width = w;
+          overlay.height = h;
+        }
+        const ctx = overlay.getContext('2d');
+        if (ctx) {
+          ctx.clearRect(0, 0, w, h);
+          const segments = contourSegmentsRef.current;
+          const preview = selectionPreviewRef.current;
+
+          if ((segments && segments.length > 0) || preview) {
+            const vpt = fabricCanvas.viewportTransform || [1, 0, 0, 1, 0, 0];
+            const z = fabricCanvas.getZoom() || 1;
+            const lw = 1 / z;
+            const dash = [4 / z, 4 / z];
+
+            ctx.save();
+            ctx.setTransform(vpt[0], vpt[1], vpt[2], vpt[3], vpt[4], vpt[5]);
+
+            if (segments && segments.length > 0) {
+              ctx.beginPath();
+              for (let i = 0; i < segments.length; i += 4) {
+                ctx.moveTo(segments[i], segments[i + 1]);
+                ctx.lineTo(segments[i + 2], segments[i + 3]);
+              }
+              ctx.lineWidth = lw;
+              ctx.strokeStyle = '#ffffff';
+              ctx.setLineDash([]);
+              ctx.stroke();
+
+              ctx.strokeStyle = '#000000';
+              ctx.setLineDash(dash);
+              ctx.lineDashOffset = reducedMotion ? 0 : -(dashOffset / z);
+              ctx.stroke();
+            }
+
+            if (preview) {
+              ctx.beginPath();
+              if (preview.type === 'rect' && preview.rect) {
+                const r = preview.rect;
+                ctx.rect(r.x, r.y, r.width, r.height);
+              } else if (preview.type === 'ellipse' && preview.rect) {
+                const r = preview.rect;
+                ctx.ellipse(
+                  r.x + r.width / 2,
+                  r.y + r.height / 2,
+                  Math.max(0.5, r.width / 2),
+                  Math.max(0.5, r.height / 2),
+                  0,
+                  0,
+                  Math.PI * 2
+                );
+              } else if (
+                (preview.type === 'lasso' || preview.type === 'poly') &&
+                Array.isArray(preview.points) &&
+                preview.points.length >= 2
+              ) {
+                const pts = preview.points;
+                ctx.moveTo(pts[0].x, pts[0].y);
+                for (let i = 1; i < pts.length; i++) {
+                  ctx.lineTo(pts[i].x, pts[i].y);
+                }
+                if (preview.type === 'lasso') {
+                  ctx.closePath();
+                }
+              }
+              ctx.lineWidth = lw;
+              ctx.strokeStyle = '#ffffff';
+              ctx.setLineDash([]);
+              ctx.stroke();
+
+              ctx.strokeStyle = '#d4af37';
+              ctx.setLineDash(dash);
+              ctx.lineDashOffset = reducedMotion ? 0 : -(dashOffset / z);
+              ctx.stroke();
+            }
+
+            ctx.restore();
+          }
+        }
+      }
+
+      if (!reducedMotion) {
+        dashOffset = (dashOffset + 0.35) % 8;
+      }
+      rafId = requestAnimationFrame(renderAnts);
+    };
+
+    rafId = requestAnimationFrame(renderAnts);
+
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      unsub();
+      window.removeEventListener('pixabel:selection-preview', handlePreview);
+    };
+  }, [store]);
 
   const handlePointerMove = (e) => {
     if (activeTool === 'brush' || activeTool === 'eraser') {
@@ -321,6 +454,19 @@ export function EditorCanvas({
           onClose={() => onSelectTool?.('move')}
         />
       )}
+
+      {/* Marching-Ants Selection Overlay (scales cleanly at every zoom level) */}
+      <canvas
+        ref={antsCanvasRef}
+        className="editor-ants-overlay"
+        style={{
+          position: 'absolute',
+          inset: 0,
+          pointerEvents: 'none',
+          zIndex: 50,
+        }}
+        aria-hidden="true"
+      />
 
       {isComparingSession && (
         <div className="editor-compare-banner" role="status" aria-live="polite">

@@ -53,6 +53,11 @@ export class ViewportController {
   }
 
   setTool(tool) {
+    const isSelectTool =
+      tool === 'select-rect' ||
+      tool === 'select-ellipse' ||
+      tool === 'select-lasso' ||
+      tool === 'select-poly';
     this._tool =
       tool === 'hand'
         ? 'hand'
@@ -60,13 +65,14 @@ export class ViewportController {
         ? 'text'
         : tool === 'shape'
         ? 'shape'
-        : tool === 'brush' || tool === 'eraser' || tool === 'bucket' || tool === 'eyedropper'
+        : isSelectTool || tool === 'brush' || tool === 'eraser' || tool === 'bucket' || tool === 'eyedropper'
         ? tool
         : 'move';
-    if (this._tool === 'hand') {
-      this._canvas.defaultCursor = 'grab';
-      this._canvas.hoverCursor = 'grab';
-      this._canvas.setCursor('grab');
+    if (this._tool === 'hand' || isSelectTool) {
+      const cursor = this._tool === 'hand' ? 'grab' : 'crosshair';
+      this._canvas.defaultCursor = cursor;
+      this._canvas.hoverCursor = cursor;
+      this._canvas.setCursor(cursor);
       this._canvas.selection = false;
       this._canvas.forEachObject((obj) => {
         if (obj._savedSelectable === undefined) {

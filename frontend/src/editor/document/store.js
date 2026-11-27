@@ -102,10 +102,11 @@ export function createEditorStore(initialDoc, optionsOrAssetStore = {}) {
       document: initDoc,
       initialSessionDoc: serializeDocument(initDoc),
 
-      // ── View state (not in history) ──
+      // ── View state (not in history, except selection which is undoable view state) ──
       selectedLayerId: initDoc?.layers?.[0]?.id ?? null,
       comparingLayerId: null,
       isComparingSession: false,
+      selection: null, // null | { width: number, height: number, mask: Uint8Array, bounds: { x, y, width, height } }
       lastNotice: null,
 
       /** Attach an AssetStore instance. */
@@ -173,6 +174,7 @@ export function createEditorStore(initialDoc, optionsOrAssetStore = {}) {
           selectedLayerId: migrated.layers[0]?.id ?? null,
           comparingLayerId: null,
           isComparingSession: false,
+          selection: null,
           _undoStack: [],
           _redoStack: [],
           lastNotice: null,
@@ -196,6 +198,65 @@ export function createEditorStore(initialDoc, optionsOrAssetStore = {}) {
       /** Set the currently selected layer (view state, not in history). */
       setSelectedLayerId(id) {
         set({ selectedLayerId: id });
+      },
+
+      /**
+       * Update selection mask (view state, NOT saved in project JSON)
+       * and record an undoable history step.
+       */
+      setSelection(nextSelection) {
+        const state = get();
+        const prev = state.selection;
+        if (prev === nextSelection) return;
+        if (!prev && !nextSelection) return;
+
+        const entry = {
+          patches: [],
+          inversePatches: [],
+          pixelBytes: 0,
+          selectionBefore: prev,
+          selectionAfter: nextSelection,
+        };
+        const undoStack = [...state._undoStack, entry];
+        if (undoStack.length > MAX_HISTORY) {
+          undoStack.splice(0, undoStack.length - MAX_HISTORY);
+        }
+
+        set({
+          selection: nextSelection,
+          _undoStack: undoStack,
+          _redoStack: [],
+        });
+      },
+
+      /** Update selection live during a drag without pushing history yet. */
+      setSelectionLive(nextSelection) {
+        set({ selection: nextSelection });
+      },
+
+      /** Commit a selection drag from initialSelection to finalSelection as ONE history step. */
+      commitSelection(initialSelection, finalSelection) {
+        const state = get();
+        if (initialSelection === finalSelection) return;
+        if (!initialSelection && !finalSelection) return;
+
+        const entry = {
+          patches: [],
+          inversePatches: [],
+          pixelBytes: 0,
+          selectionBefore: initialSelection,
+          selectionAfter: finalSelection,
+        };
+        const undoStack = [...state._undoStack, entry];
+        if (undoStack.length > MAX_HISTORY) {
+          undoStack.splice(0, undoStack.length - MAX_HISTORY);
+        }
+
+        set({
+          selection: finalSelection,
+          _undoStack: undoStack,
+          _redoStack: [],
+        });
       },
 
       /**
@@ -300,12 +361,19 @@ export function createEditorStore(initialDoc, optionsOrAssetStore = {}) {
         const state = get();
         if (state._undoStack.length === 0) return;
         const entry = state._undoStack[state._undoStack.length - 1];
-        const nextDoc = applyPatches(state.document, entry.inversePatches);
-        set({
+        const nextDoc =
+          entry.inversePatches && entry.inversePatches.length > 0
+            ? applyPatches(state.document, entry.inversePatches)
+            : state.document;
+        const nextState = {
           document: nextDoc,
           _undoStack: state._undoStack.slice(0, -1),
           _redoStack: [...state._redoStack, entry],
-        });
+        };
+        if ('selectionBefore' in entry) {
+          nextState.selection = entry.selectionBefore;
+        }
+        set(nextState);
       },
 
       /** Redo the last undone action or gesture. */
@@ -313,12 +381,19 @@ export function createEditorStore(initialDoc, optionsOrAssetStore = {}) {
         const state = get();
         if (state._redoStack.length === 0) return;
         const entry = state._redoStack[state._redoStack.length - 1];
-        const nextDoc = applyPatches(state.document, entry.patches);
-        set({
+        const nextDoc =
+          entry.patches && entry.patches.length > 0
+            ? applyPatches(state.document, entry.patches)
+            : state.document;
+        const nextState = {
           document: nextDoc,
           _redoStack: state._redoStack.slice(0, -1),
           _undoStack: [...state._undoStack, entry],
-        });
+        };
+        if ('selectionAfter' in entry) {
+          nextState.selection = entry.selectionAfter;
+        }
+        set(nextState);
       },
 
       /**

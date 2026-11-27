@@ -16,6 +16,17 @@ import { floodFill } from './floodFill.js';
 import { addRecentColor } from './colorManager.js';
 import { compileAdjustmentsLuts } from './lutEngine.js';
 import { CurvesLevelsLutFilter } from './lutFilter.js';
+import {
+  rasterizeRectMask,
+  rasterizeEllipseMask,
+  rasterizePolygonMask,
+  applySelectionOp,
+  moveSelectionMask,
+  isPointInSelection,
+  blendMaskedPixels,
+  fillSelectionOnCanvas,
+  clearSelectionOnCanvas,
+} from './selectionEngine.js';
 
 export class FabricAdapter {
   /**
@@ -41,7 +52,17 @@ export class FabricAdapter {
     this._paintWorkingCanvases = new Map(); // layerId -> HTMLCanvasElement
     this._isPainting = false;
     this._currentPaintLayer = null;
+    this._preStrokeCanvas = null;
+    this._preStrokeData = null;
     this._bucketSettings = { tolerance: 32, contiguous: true };
+    this._isSelecting = false;
+    this._isDrawingPoly = false;
+    this._selectionMode = 'replace';
+    this._selectStartPoint = null;
+    this._lassoPoints = [];
+    this._isMovingSelection = false;
+    this._moveSelectionInitial = null;
+    this._moveSelectionStartPoint = null;
     this._handleWindowKeyDown = null;
 
     this._canvas = new Canvas(canvasEl, {
@@ -205,15 +226,65 @@ export class FabricAdapter {
       });
     });
 
-    // Drawing shapes live preview & drag or painting stroke
+    // Drawing shapes live preview & drag, selection preview/move, or painting stroke
     this._canvas.on('mouse:move', (e) => {
+      if (this._isMovingSelection && this._moveSelectionInitial && this._moveSelectionStartPoint) {
+        const p = e.scenePoint || this._canvas.getScenePoint(e.e);
+        const dx = p.x - this._moveSelectionStartPoint.x;
+        const dy = p.y - this._moveSelectionStartPoint.y;
+        const moved = moveSelectionMask(this._moveSelectionInitial, dx, dy);
+        this._store.getState().setSelectionLive(moved);
+        return;
+      }
+
+      if (this._isSelecting && this._selectStartPoint) {
+        const p = e.scenePoint || this._canvas.getScenePoint(e.e);
+        if (this._activeTool === 'select-lasso') {
+          const last = this._lassoPoints[this._lassoPoints.length - 1];
+          if (!last || Math.hypot(p.x - last.x, p.y - last.y) >= 2) {
+            this._lassoPoints.push({ x: p.x, y: p.y });
+          }
+          this._emitSelectionPreview({ type: 'lasso', points: this._lassoPoints });
+        } else {
+          let dx = p.x - this._selectStartPoint.x;
+          let dy = p.y - this._selectStartPoint.y;
+          if (e.e?.shiftKey) {
+            const maxD = Math.max(Math.abs(dx), Math.abs(dy));
+            dx = (dx < 0 ? -1 : 1) * maxD;
+            dy = (dy < 0 ? -1 : 1) * maxD;
+          }
+          const x = Math.round(dx >= 0 ? this._selectStartPoint.x : this._selectStartPoint.x + dx);
+          const y = Math.round(dy >= 0 ? this._selectStartPoint.y : this._selectStartPoint.y + dy);
+          const width = Math.round(Math.abs(dx));
+          const height = Math.round(Math.abs(dy));
+          this._emitSelectionPreview({
+            type: this._activeTool === 'select-ellipse' ? 'ellipse' : 'rect',
+            rect: { x, y, width, height },
+          });
+        }
+        return;
+      }
+
+      if (this._isDrawingPoly && this._lassoPoints.length > 0) {
+        const p = e.scenePoint || this._canvas.getScenePoint(e.e);
+        this._emitSelectionPreview({
+          type: 'poly',
+          points: [...this._lassoPoints, { x: p.x, y: p.y }],
+        });
+        return;
+      }
+
       if (this._isPainting && this._currentPaintLayer) {
         const p = e.scenePoint || this._canvas.getScenePoint(e.e);
         const lx = Math.round((p.x - this._currentPaintLayer.x) / (this._currentPaintLayer.scaleX || 1));
         const ly = Math.round((p.y - this._currentPaintLayer.y) / (this._currentPaintLayer.scaleY || 1));
         const pressure = e.e?.pressure ?? 1;
 
-        this._paintEngine.strokeTo({ x: lx, y: ly, pressure });
+        const stepDirty = this._paintEngine.strokeTo({ x: lx, y: ly, pressure });
+        const canvas = this._paintWorkingCanvases.get(this._currentPaintLayer.id);
+        if (canvas && stepDirty) {
+          this._maskPaintCanvasToSelection(canvas, this._currentPaintLayer, stepDirty);
+        }
         this._canvas.requestRenderAll();
         return;
       }
@@ -272,8 +343,64 @@ export class FabricAdapter {
       }
     });
 
-    // Safety: if mouse up without object:modified, close gesture or finish painting/drawing
+    // Safety: if mouse up without object:modified, close gesture or finish painting/drawing/selecting
     this._canvas.on('mouse:up', (e) => {
+      if (this._isMovingSelection) {
+        this._isMovingSelection = false;
+        const finalSel = this._store.getState().selection;
+        this._store.getState().commitSelection(this._moveSelectionInitial, finalSel);
+        this._moveSelectionInitial = null;
+        this._moveSelectionStartPoint = null;
+        return;
+      }
+
+      if (this._isSelecting && this._selectStartPoint) {
+        this._isSelecting = false;
+        this._emitSelectionPreview(null);
+        const doc = this._store.getState().document;
+        const currentSel = this._store.getState().selection;
+        const p = e.scenePoint || (e.e ? this._canvas.getScenePoint(e.e) : null) || this._selectStartPoint;
+
+        let newMask = null;
+        if (this._activeTool === 'select-lasso') {
+          if (this._lassoPoints.length >= 3) {
+            newMask = rasterizePolygonMask(doc.width, doc.height, this._lassoPoints);
+          }
+        } else {
+          let dx = p.x - this._selectStartPoint.x;
+          let dy = p.y - this._selectStartPoint.y;
+          if (e.e?.shiftKey) {
+            const maxD = Math.max(Math.abs(dx), Math.abs(dy));
+            dx = (dx < 0 ? -1 : 1) * maxD;
+            dy = (dy < 0 ? -1 : 1) * maxD;
+          }
+          const x = Math.round(dx >= 0 ? this._selectStartPoint.x : this._selectStartPoint.x + dx);
+          const y = Math.round(dy >= 0 ? this._selectStartPoint.y : this._selectStartPoint.y + dy);
+          const w = Math.round(Math.abs(dx));
+          const h = Math.round(Math.abs(dy));
+          if (w >= 2 && h >= 2) {
+            newMask =
+              this._activeTool === 'select-ellipse'
+                ? rasterizeEllipseMask(doc.width, doc.height, { x, y, width: w, height: h })
+                : rasterizeRectMask(doc.width, doc.height, { x, y, width: w, height: h });
+          }
+        }
+
+        this._selectStartPoint = null;
+        this._lassoPoints = [];
+
+        if (!newMask) {
+          if (this._selectionMode === 'replace' && currentSel) {
+            this._store.getState().setSelection(null);
+          }
+          return;
+        }
+
+        const nextSel = applySelectionOp(currentSel, newMask, this._selectionMode, doc.width, doc.height);
+        this._store.getState().setSelection(nextSel);
+        return;
+      }
+
       if (this._isPainting && this._currentPaintLayer) {
         this._finishPaintStroke();
         return;
@@ -375,9 +502,13 @@ export class FabricAdapter {
       }
     });
 
-    // ── Text editing events ──────────────────────────────────
-    // Double-click to edit text layer in place
+    // ── Text editing & Polygonal Lasso events ─────────────────
+    // Double-click to edit text layer in place, or close Polygonal Lasso
     this._canvas.on('mouse:dblclick', (e) => {
+      if (this._activeTool === 'select-poly' && this._isDrawingPoly) {
+        this._finishPolySelection();
+        return;
+      }
       const target = e.target;
       if (target && target._isText && target.editable && !target.isEditing) {
         this._canvas.setActiveObject(target);
@@ -386,8 +517,67 @@ export class FabricAdapter {
       }
     });
 
-    // Click to place text layer when Text tool (T) is active, draw shapes, paint with brush/eraser, sample with eyedropper, or flood fill with bucket
+    // Click to place text layer when Text tool (T) is active, draw shapes, paint with brush/eraser, sample with eyedropper, flood fill with bucket, or select
     this._canvas.on('mouse:down', (e) => {
+      // 0. Selection tools (Marquee Rect/Ellipse, Lasso, Polygonal Lasso)
+      if (this._isSelectionTool(this._activeTool)) {
+        const p = e.scenePoint || this._canvas.getScenePoint(e.e);
+        const currentSel = this._store.getState().selection;
+        const mode =
+          e.e?.shiftKey && e.e?.altKey
+            ? 'intersect'
+            : e.e?.shiftKey
+            ? 'add'
+            : e.e?.altKey
+            ? 'subtract'
+            : 'replace';
+
+        if (this._activeTool === 'select-poly') {
+          if (!this._isDrawingPoly) {
+            if (mode === 'replace' && isPointInSelection(currentSel, p.x, p.y)) {
+              this._isMovingSelection = true;
+              this._moveSelectionInitial = currentSel;
+              this._moveSelectionStartPoint = { x: p.x, y: p.y };
+              return;
+            }
+            this._isDrawingPoly = true;
+            this._selectionMode = mode;
+            this._lassoPoints = [{ x: p.x, y: p.y }];
+            this._emitSelectionPreview({ type: 'poly', points: this._lassoPoints });
+            return;
+          }
+
+          // Close if clicking near the first vertex
+          const first = this._lassoPoints[0];
+          const zoom = this._canvas.getZoom() || 1;
+          if (
+            this._lassoPoints.length >= 3 &&
+            first &&
+            Math.hypot(p.x - first.x, p.y - first.y) <= 10 / zoom
+          ) {
+            this._finishPolySelection();
+            return;
+          }
+
+          this._lassoPoints.push({ x: p.x, y: p.y });
+          this._emitSelectionPreview({ type: 'poly', points: this._lassoPoints });
+          return;
+        }
+
+        // Rect, Ellipse, or Freehand Lasso
+        if (mode === 'replace' && isPointInSelection(currentSel, p.x, p.y)) {
+          this._isMovingSelection = true;
+          this._moveSelectionInitial = currentSel;
+          this._moveSelectionStartPoint = { x: p.x, y: p.y };
+          return;
+        }
+
+        this._isSelecting = true;
+        this._selectionMode = mode;
+        this._selectStartPoint = { x: p.x, y: p.y };
+        this._lassoPoints = [{ x: p.x, y: p.y }];
+        return;
+      }
       // 1. Eyedropper: active eyedropper tool OR Alt+click during brush
       if (
         this._activeTool === 'eyedropper' ||
@@ -467,7 +657,13 @@ export class FabricAdapter {
 
         const ctx = canvas.getContext('2d');
         const fillColor = this._paintEngine.brush.color || '#d4af37';
-        floodFill(ctx, lx, ly, fillColor, this._bucketSettings);
+        const selection = this._store.getState().selection;
+        floodFill(ctx, lx, ly, fillColor, {
+          ...this._bucketSettings,
+          selection,
+          layerX: selLayer.x || 0,
+          layerY: selLayer.y || 0,
+        });
 
         let obj = this._objectMap.get(selLayer.id);
         if (obj) {
@@ -581,9 +777,23 @@ export class FabricAdapter {
       }
     });
 
-    // Esc to finish editing text
+    // Esc to finish editing text or cancel polygonal lasso; Enter to finish polygonal lasso
     this._handleWindowKeyDown = (e) => {
+      if (e.key === 'Enter' && this._isDrawingPoly) {
+        e.preventDefault();
+        e.stopPropagation();
+        this._finishPolySelection();
+        return;
+      }
       if (e.key === 'Escape') {
+        if (this._isDrawingPoly) {
+          e.preventDefault();
+          e.stopPropagation();
+          this._isDrawingPoly = false;
+          this._lassoPoints = [];
+          this._emitSelectionPreview(null);
+          return;
+        }
         const active = this._canvas.getActiveObject();
         if (active && active.isEditing) {
           e.preventDefault();
@@ -662,19 +872,38 @@ export class FabricAdapter {
       obj.objectCaching = false;
     }
 
+    const activeSel = this._store.getState().selection;
+    if (activeSel && activeSel.mask) {
+      const pre = document.createElement('canvas');
+      pre.width = canvas.width;
+      pre.height = canvas.height;
+      pre.getContext('2d')?.drawImage(canvas, 0, 0);
+      this._preStrokeCanvas = pre;
+    } else {
+      this._preStrokeCanvas = null;
+    }
+
     this._isPainting = true;
     this._currentPaintLayer = layer;
     this._paintEngine.startStroke(canvas, { x: lx, y: ly, pressure }, { tool: this._activeTool });
+    if (this._preStrokeCanvas && this._paintEngine._dirtyRect) {
+      this._maskPaintCanvasToSelection(canvas, layer, this._paintEngine._dirtyRect);
+    }
     this._canvas.requestRenderAll();
   }
 
   _finishPaintStroke() {
     if (!this._isPainting || !this._currentPaintLayer) return;
 
-    const { points } = this._paintEngine.endStroke();
+    const layer = this._currentPaintLayer;
+    const { points, dirtyRect } = this._paintEngine.endStroke();
     this._isPainting = false;
-    const layerId = this._currentPaintLayer.id;
+    const layerId = layer.id;
     const canvas = this._paintWorkingCanvases.get(layerId);
+    if (canvas && this._preStrokeCanvas && dirtyRect) {
+      this._maskPaintCanvasToSelection(canvas, layer, dirtyRect);
+    }
+    this._preStrokeCanvas = null;
     this._currentPaintLayer = null;
 
     if (!points || !points.length || !canvas) return;
@@ -906,7 +1135,10 @@ export class FabricAdapter {
       if (!obj) continue;
 
       const isComparingSession = Boolean(this._store.getState().isComparingSession);
-      const isInteractive = !isComparingSession && !layer.locked;
+      const isInteractive =
+        !isComparingSession &&
+        !layer.locked &&
+        !this._isSelectionTool(this._activeTool);
 
       if (obj._isText) {
         if (!obj.isEditing && obj.text !== (layer.text || 'Text')) {
@@ -1122,6 +1354,11 @@ export class FabricAdapter {
 
   setActiveTool(tool) {
     this._activeTool = tool;
+    if (this._isDrawingPoly && tool !== 'select-poly') {
+      this._isDrawingPoly = false;
+      this._lassoPoints = [];
+      this._emitSelectionPreview(null);
+    }
     if (tool === 'brush' || tool === 'eraser') {
       this._canvas.defaultCursor = 'crosshair';
       this._canvas.hoverCursor = 'crosshair';
@@ -1131,7 +1368,12 @@ export class FabricAdapter {
       this._canvas.defaultCursor = 'text';
       this._canvas.hoverCursor = 'text';
       this._canvas.setCursor('text');
-    } else if (tool === 'shape' || tool === 'bucket' || tool === 'eyedropper') {
+    } else if (
+      tool === 'shape' ||
+      tool === 'bucket' ||
+      tool === 'eyedropper' ||
+      this._isSelectionTool(tool)
+    ) {
       this._canvas.defaultCursor = 'crosshair';
       this._canvas.hoverCursor = 'crosshair';
       this._canvas.setCursor('crosshair');
@@ -1141,6 +1383,226 @@ export class FabricAdapter {
       this._canvas.setCursor('default');
     }
     this._canvas.requestRenderAll();
+  }
+
+  _isSelectionTool(tool) {
+    return (
+      tool === 'select-rect' ||
+      tool === 'select-ellipse' ||
+      tool === 'select-lasso' ||
+      tool === 'select-poly'
+    );
+  }
+
+  _emitSelectionPreview(preview) {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('pixabel:selection-preview', { detail: preview })
+      );
+    }
+  }
+
+  _finishPolySelection() {
+    this._isDrawingPoly = false;
+    this._emitSelectionPreview(null);
+    const pts = this._lassoPoints;
+    this._lassoPoints = [];
+    if (!pts || pts.length < 3) return;
+    const doc = this._store.getState().document;
+    const currentSel = this._store.getState().selection;
+    const newMask = rasterizePolygonMask(doc.width, doc.height, pts);
+    const nextSel = applySelectionOp(currentSel, newMask, this._selectionMode, doc.width, doc.height);
+    this._store.getState().setSelection(nextSel);
+  }
+
+  _maskPaintCanvasToSelection(canvas, layer, dirtyRect) {
+    const sel = this._store.getState().selection;
+    if (!sel || !sel.mask || !this._preStrokeCanvas) return;
+
+    const minX = Math.max(0, Math.floor(dirtyRect.minX));
+    const minY = Math.max(0, Math.floor(dirtyRect.minY));
+    const maxX = Math.min(canvas.width - 1, Math.ceil(dirtyRect.maxX));
+    const maxY = Math.min(canvas.height - 1, Math.ceil(dirtyRect.maxY));
+    const rw = maxX - minX + 1;
+    const rh = maxY - minY + 1;
+    if (rw <= 0 || rh <= 0) return;
+
+    const preCtx = this._preStrokeCanvas.getContext('2d');
+    const curCtx = canvas.getContext('2d');
+    if (!preCtx || !curCtx) return;
+
+    const preImg = preCtx.getImageData(minX, minY, rw, rh);
+    const curImg = curCtx.getImageData(minX, minY, rw, rh);
+    blendMaskedPixels(
+      preImg.data,
+      curImg.data,
+      rw,
+      rh,
+      sel,
+      (layer.x || 0) + minX,
+      (layer.y || 0) + minY
+    );
+    curCtx.putImageData(curImg, minX, minY);
+  }
+
+  /**
+   * Fill the active selection (or whole paint layer) with solid color or gradient.
+   */
+  fillSelection(fill) {
+    const state = this._store.getState();
+    const selId = state.selectedLayerId;
+    const doc = state.document;
+    const selLayer = doc.layers.find((l) => l.id === selId);
+    if (!selLayer || selLayer.type !== 'paint') {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('pixabel:offer-paint-layer', {
+            detail: { selectedLayer: selLayer || null },
+          })
+        );
+      }
+      return false;
+    }
+    if (selLayer.locked) return false;
+
+    let canvas = this._paintWorkingCanvases.get(selLayer.id);
+    if (!canvas) {
+      canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, selLayer.width || doc.width);
+      canvas.height = Math.max(1, selLayer.height || doc.height);
+      this._paintWorkingCanvases.set(selLayer.id, canvas);
+    }
+
+    fillSelectionOnCanvas(canvas, state.selection, fill, selLayer.x || 0, selLayer.y || 0);
+    const obj = this._objectMap.get(selLayer.id);
+    if (obj) {
+      obj.setElement(canvas);
+      this._canvas.requestRenderAll();
+    }
+
+    if (typeof canvas.toBlob === 'function') {
+      canvas.toBlob((blob) => {
+        if (!blob) return;
+        const { assetId } = commitPixelEdit(this._store, this._assetStore, selLayer.id, blob);
+        if (obj) obj._currentAssetId = assetId;
+      }, 'image/png');
+    }
+    return true;
+  }
+
+  /**
+   * Clear (delete) the selected pixels on the active paint layer.
+   */
+  clearSelection() {
+    const state = this._store.getState();
+    const selId = state.selectedLayerId;
+    const doc = state.document;
+    const selLayer = doc.layers.find((l) => l.id === selId);
+    if (!selLayer || selLayer.type !== 'paint' || selLayer.locked) return false;
+
+    const canvas = this._paintWorkingCanvases.get(selLayer.id);
+    if (!canvas) return false;
+
+    clearSelectionOnCanvas(canvas, state.selection, selLayer.x || 0, selLayer.y || 0);
+    const obj = this._objectMap.get(selLayer.id);
+    if (obj) {
+      obj.setElement(canvas);
+      this._canvas.requestRenderAll();
+    }
+
+    if (typeof canvas.toBlob === 'function') {
+      canvas.toBlob((blob) => {
+        if (!blob) return;
+        const { assetId } = commitPixelEdit(this._store, this._assetStore, selLayer.id, blob);
+        if (obj) obj._currentAssetId = assetId;
+      }, 'image/png');
+    }
+    return true;
+  }
+
+  /**
+   * Layer via Copy (Ctrl+J): copy the selected pixels of the selected layer into a new layer.
+   */
+  async layerViaCopy() {
+    const state = this._store.getState();
+    const sel = state.selection;
+    const selId = state.selectedLayerId;
+    const doc = state.document;
+    const selLayer = doc.layers.find((l) => l.id === selId);
+    if (!selLayer) return false;
+
+    if (!sel || !sel.bounds) {
+      state.dispatch({ type: 'duplicateLayer', layerId: selLayer.id });
+      return true;
+    }
+
+    const { x: bx, y: by, width: bw, height: bh } = sel.bounds;
+    const obj = this._objectMap.get(selLayer.id);
+    if (!obj) return false;
+
+    // Render layer in artboard space onto an offscreen canvas cropped to selection bounds
+    const off = document.createElement('canvas');
+    off.width = bw;
+    off.height = bh;
+    const ctx = off.getContext('2d');
+    if (!ctx) return false;
+
+    ctx.save();
+    ctx.translate(-bx, -by);
+    const prevOpacity = obj.opacity;
+    const prevVisible = obj.visible;
+    obj.opacity = 1;
+    obj.visible = true;
+    obj.render(ctx);
+    obj.opacity = prevOpacity;
+    obj.visible = prevVisible;
+    ctx.restore();
+
+    // Apply selection mask to copied pixels
+    const imgData = ctx.getImageData(0, 0, bw, bh);
+    const data = imgData.data;
+    for (let row = 0; row < bh; row++) {
+      const selRow = (by + row) * sel.width;
+      const dstRow = row * bw;
+      for (let col = 0; col < bw; col++) {
+        const m = sel.mask[selRow + (bx + col)];
+        const idx = (dstRow + col) * 4;
+        data[idx + 3] = Math.round((data[idx + 3] * m) / 255);
+      }
+    }
+    ctx.putImageData(imgData, 0, 0);
+
+    return new Promise((resolve) => {
+      if (typeof off.toBlob !== 'function') {
+        resolve(false);
+        return;
+      }
+      off.toBlob((blob) => {
+        if (!blob) {
+          resolve(false);
+          return;
+        }
+        const assetId = `copy-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        this._assetStore.add(assetId, blob);
+        const idx = doc.layers.findIndex((l) => l.id === selLayer.id);
+        const newLayer = createDefaultLayer({
+          type: 'image',
+          name: `${selLayer.name} (Copy)`,
+          assetId,
+          x: bx,
+          y: by,
+          width: bw,
+          height: bh,
+        });
+        state.dispatch({
+          type: 'addLayer',
+          payload: newLayer,
+          index: idx !== -1 ? idx + 1 : doc.layers.length,
+        });
+        state.setSelectedLayerId(newLayer.id);
+        resolve(true);
+      }, 'image/png');
+    });
   }
 
   setBucketSettings(settings) {
