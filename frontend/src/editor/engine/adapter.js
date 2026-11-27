@@ -27,6 +27,7 @@ import {
   fillSelectionOnCanvas,
   clearSelectionOnCanvas,
 } from './selectionEngine.js';
+import { runMagicWandAsync } from './magicWandClient.js';
 
 export class FabricAdapter {
   /**
@@ -55,6 +56,12 @@ export class FabricAdapter {
     this._preStrokeCanvas = null;
     this._preStrokeData = null;
     this._bucketSettings = { tolerance: 32, contiguous: true };
+    this._wandSettings = {
+      tolerance: 32,
+      contiguous: true,
+      antiAlias: true,
+      sampleAllLayers: true,
+    };
     this._isSelecting = false;
     this._isDrawingPoly = false;
     this._selectionMode = 'replace';
@@ -519,7 +526,21 @@ export class FabricAdapter {
 
     // Click to place text layer when Text tool (T) is active, draw shapes, paint with brush/eraser, sample with eyedropper, flood fill with bucket, or select
     this._canvas.on('mouse:down', (e) => {
-      // 0. Selection tools (Marquee Rect/Ellipse, Lasso, Polygonal Lasso)
+      // 0. Selection tools (Magic Wand, Marquee Rect/Ellipse, Lasso, Polygonal Lasso)
+      if (this._activeTool === 'select-wand') {
+        const p = e.scenePoint || this._canvas.getScenePoint(e.e);
+        const mode =
+          e.e?.shiftKey && e.e?.altKey
+            ? 'intersect'
+            : e.e?.shiftKey
+            ? 'add'
+            : e.e?.altKey
+            ? 'subtract'
+            : 'replace';
+        this._runMagicWandAt(p.x, p.y, mode);
+        return;
+      }
+
       if (this._isSelectionTool(this._activeTool)) {
         const p = e.scenePoint || this._canvas.getScenePoint(e.e);
         const currentSel = this._store.getState().selection;
@@ -1390,7 +1411,8 @@ export class FabricAdapter {
       tool === 'select-rect' ||
       tool === 'select-ellipse' ||
       tool === 'select-lasso' ||
-      tool === 'select-poly'
+      tool === 'select-poly' ||
+      tool === 'select-wand'
     );
   }
 
@@ -1611,6 +1633,82 @@ export class FabricAdapter {
 
   getBucketSettings() {
     return { ...this._bucketSettings };
+  }
+
+  setWandSettings(settings) {
+    this._wandSettings = { ...this._wandSettings, ...settings };
+  }
+
+  getWandSettings() {
+    return { ...this._wandSettings };
+  }
+
+  /**
+   * Sample artboard pixels (either all visible layers or only the active layer)
+   * at 1:1 document resolution for Magic Wand and Color Range.
+   */
+  sampleArtboardPixels(sampleAllLayers = true) {
+    const state = this._store.getState();
+    const doc = state.document;
+    const w = Math.max(1, doc.width);
+    const h = Math.max(1, doc.height);
+    const off = document.createElement('canvas');
+    off.width = w;
+    off.height = h;
+    const ctx = off.getContext('2d');
+    if (!ctx) return null;
+
+    if (sampleAllLayers && doc.background && doc.background !== 'transparent') {
+      ctx.fillStyle = doc.background;
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    const selId = state.selectedLayerId;
+    for (const layer of doc.layers) {
+      if (!layer.visible) continue;
+      if (!sampleAllLayers && layer.id !== selId) continue;
+      const obj = this._objectMap.get(layer.id);
+      if (obj) {
+        obj.render(ctx);
+      }
+    }
+
+    return {
+      data: ctx.getImageData(0, 0, w, h).data,
+      width: w,
+      height: h,
+    };
+  }
+
+  async _runMagicWandAt(x, y, mode = 'replace') {
+    const doc = this._store.getState().document;
+    const ix = Math.floor(x);
+    const iy = Math.floor(y);
+    if (ix < 0 || ix >= doc.width || iy < 0 || iy >= doc.height) return;
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('pixabel:wand-busy', { detail: true }));
+    }
+
+    try {
+      const sampled = this.sampleArtboardPixels(this._wandSettings.sampleAllLayers);
+      if (!sampled) return;
+      const mask = await runMagicWandAsync(
+        sampled.data,
+        sampled.width,
+        sampled.height,
+        ix,
+        iy,
+        this._wandSettings
+      );
+      const currentSel = this._store.getState().selection;
+      const nextSel = applySelectionOp(currentSel, mask, mode, doc.width, doc.height);
+      this._store.getState().setSelection(nextSel);
+    } finally {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('pixabel:wand-busy', { detail: false }));
+      }
+    }
   }
 
   setBrushSettings(settings) {

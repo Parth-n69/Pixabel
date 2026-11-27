@@ -57,7 +57,8 @@ export class ViewportController {
       tool === 'select-rect' ||
       tool === 'select-ellipse' ||
       tool === 'select-lasso' ||
-      tool === 'select-poly';
+      tool === 'select-poly' ||
+      tool === 'select-wand';
     this._tool =
       tool === 'hand'
         ? 'hand'

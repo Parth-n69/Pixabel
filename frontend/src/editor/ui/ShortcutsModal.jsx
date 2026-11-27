@@ -8,6 +8,7 @@ const SHORTCUT_GROUPS = [
       { keys: ['V'], desc: 'Move / Selection tool' },
       { keys: ['M'], desc: 'Marquee selection tool (Rectangle / Ellipse)' },
       { keys: ['L'], desc: 'Lasso selection tool (Freehand / Polygonal)' },
+      { keys: ['W'], desc: 'Magic wand selection tool' },
       { keys: ['H'], desc: 'Hand tool (click & drag to pan)' },
       { keys: ['C'], desc: 'Crop tool (Enter to apply, Esc to cancel)' },
       { keys: ['B'], desc: 'Brush tool (smooth freehand painting on paint layers)' },

@@ -106,6 +106,12 @@ export function EditorToolbar({
   onFillSelection,
   onClearSelection,
   onLayerViaCopy,
+  wandSettings,
+  onUpdateWandSettings,
+  isWandBusy = false,
+  onOpenColorRange,
+  onOpenModifySelection,
+  onOpenRefineEdge,
 }) {
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
@@ -114,9 +120,11 @@ export function EditorToolbar({
   const [isShapeMenuOpen, setIsShapeMenuOpen] = useState(false);
   const [isSelectMenuOpen, setIsSelectMenuOpen] = useState(false);
   const [isLassoMenuOpen, setIsLassoMenuOpen] = useState(false);
+  const [isModifyMenuOpen, setIsModifyMenuOpen] = useState(false);
   const shapeMenuRef = useRef(null);
   const selectMenuRef = useRef(null);
   const lassoMenuRef = useRef(null);
+  const modifyMenuRef = useRef(null);
   const [docSize, setDocSize] = useState({
     width: store.getState().document.width,
     height: store.getState().document.height,
@@ -124,7 +132,7 @@ export function EditorToolbar({
   const fileInputRef = useRef(null);
 
   useEffect(() => {
-    if (!isShapeMenuOpen && !isSelectMenuOpen && !isLassoMenuOpen) return;
+    if (!isShapeMenuOpen && !isSelectMenuOpen && !isLassoMenuOpen && !isModifyMenuOpen) return;
     const handleClickOutside = (e) => {
       if (shapeMenuRef.current && !shapeMenuRef.current.contains(e.target)) {
         setIsShapeMenuOpen(false);
@@ -135,10 +143,13 @@ export function EditorToolbar({
       if (lassoMenuRef.current && !lassoMenuRef.current.contains(e.target)) {
         setIsLassoMenuOpen(false);
       }
+      if (modifyMenuRef.current && !modifyMenuRef.current.contains(e.target)) {
+        setIsModifyMenuOpen(false);
+      }
     };
     window.addEventListener('mousedown', handleClickOutside);
     return () => window.removeEventListener('mousedown', handleClickOutside);
-  }, [isShapeMenuOpen, isSelectMenuOpen, isLassoMenuOpen]);
+  }, [isShapeMenuOpen, isSelectMenuOpen, isLassoMenuOpen, isModifyMenuOpen]);
 
   useEffect(() => {
     const update = (state) => {
@@ -392,6 +403,20 @@ export function EditorToolbar({
             </div>
           )}
         </div>
+
+        <button
+          type="button"
+          role="radio"
+          aria-checked={activeTool === 'select-wand'}
+          className={`editor-btn editor-btn--icon ${activeTool === 'select-wand' ? 'editor-btn--active' : ''}`}
+          onClick={() => onSelectTool?.('select-wand')}
+          title="Magic Wand (W) — click to select matching colors"
+          aria-label="Magic Wand (W)"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="14" height="14">
+            <path d="M15 4V2M15 16v-2M8 9h2M20 9h2M17.8 11.8L19 13M17.8 6.2L19 5M3 21l9-9M12.2 6.2L11 5" />
+          </svg>
+        </button>
 
         <button
           type="button"
@@ -702,12 +727,84 @@ export function EditorToolbar({
         </>
       )}
 
+      {/* ── Quick Magic Wand Options Bar (When active) ── */}
+      {activeTool === 'select-wand' && wandSettings && (
+        <>
+          <div className="editor-toolbar__separator" />
+          <div className="editor-toolbar__group" title="Magic Wand options">
+            <span style={{ fontSize: '12px', color: 'var(--text-secondary, #a1a1aa)', fontWeight: 500 }}>
+              Wand:
+            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+              <span style={{ fontSize: '11px', color: 'var(--text-secondary, #a1a1aa)' }}>Tolerance</span>
+              <input
+                type="range"
+                min="0"
+                max="100"
+                value={wandSettings.tolerance ?? 32}
+                onChange={(e) => onUpdateWandSettings?.({ tolerance: Number(e.target.value) })}
+                style={{ width: '65px', accentColor: 'var(--accent-gold, #d4af37)', cursor: 'pointer' }}
+                title={`Tolerance: ${wandSettings.tolerance ?? 32}`}
+              />
+              <span style={{ fontSize: '11px', minWidth: '22px', fontFamily: 'monospace' }}>
+                {wandSettings.tolerance ?? 32}
+              </span>
+            </div>
+
+            <label style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '11px', color: 'var(--text-secondary, #a1a1aa)', cursor: 'pointer', marginLeft: '4px' }}>
+              <input
+                type="checkbox"
+                checked={wandSettings.contiguous ?? true}
+                onChange={(e) => onUpdateWandSettings?.({ contiguous: e.target.checked })}
+                style={{ accentColor: 'var(--accent-gold, #d4af37)' }}
+              />
+              <span>Contiguous</span>
+            </label>
+
+            <label style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '11px', color: 'var(--text-secondary, #a1a1aa)', cursor: 'pointer', marginLeft: '4px' }}>
+              <input
+                type="checkbox"
+                checked={wandSettings.antiAlias ?? true}
+                onChange={(e) => onUpdateWandSettings?.({ antiAlias: e.target.checked })}
+                style={{ accentColor: 'var(--accent-gold, #d4af37)' }}
+              />
+              <span>Anti-alias</span>
+            </label>
+
+            <label style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '11px', color: 'var(--text-secondary, #a1a1aa)', cursor: 'pointer', marginLeft: '4px' }}>
+              <input
+                type="checkbox"
+                checked={wandSettings.sampleAllLayers ?? true}
+                onChange={(e) => onUpdateWandSettings?.({ sampleAllLayers: e.target.checked })}
+                style={{ accentColor: 'var(--accent-gold, #d4af37)' }}
+              />
+              <span>All Layers</span>
+            </label>
+
+            {isWandBusy && (
+              <span
+                role="status"
+                style={{
+                  fontSize: '11px',
+                  color: 'var(--accent-gold, #d4af37)',
+                  fontWeight: 600,
+                  marginLeft: '6px',
+                }}
+              >
+                Selecting…
+              </span>
+            )}
+          </div>
+        </>
+      )}
+
       {/* ── Selection Actions Bar (when selection active or selection tool active) ── */}
       {(hasSelection ||
         activeTool === 'select-rect' ||
         activeTool === 'select-ellipse' ||
         activeTool === 'select-lasso' ||
-        activeTool === 'select-poly') && (
+        activeTool === 'select-poly' ||
+        activeTool === 'select-wand') && (
         <>
           <div className="editor-toolbar__separator" />
           <div className="editor-toolbar__group" title="Selection commands">
@@ -735,6 +832,55 @@ export function EditorToolbar({
               title="Invert Selection (Ctrl+Shift+I)"
             >
               Invert
+            </button>
+            <button
+              type="button"
+              className="editor-btn"
+              onClick={() => onOpenColorRange?.()}
+              title="Select Color Range (non-contiguous global match)"
+            >
+              Color Range…
+            </button>
+
+            <div className="editor-toolbar__menu-wrapper" ref={modifyMenuRef}>
+              <button
+                type="button"
+                className="editor-btn"
+                disabled={!hasSelection}
+                onClick={() => setIsModifyMenuOpen((prev) => !prev)}
+                title="Modify selection (Grow, Shrink, Smooth, Feather)"
+              >
+                Modify ▾
+              </button>
+              {isModifyMenuOpen && (
+                <div className="editor-toolbar__shape-menu" role="menu">
+                  {['grow', 'shrink', 'smooth', 'feather'].map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      role="menuitem"
+                      className="editor-toolbar__shape-item"
+                      style={{ textTransform: 'capitalize' }}
+                      onClick={() => {
+                        setIsModifyMenuOpen(false);
+                        onOpenModifySelection?.(m);
+                      }}
+                    >
+                      <span>{m}…</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              className="editor-btn"
+              disabled={!hasSelection}
+              onClick={() => onOpenRefineEdge?.()}
+              title="Refine Edge (Smooth, Feather, Shift Edge with overlay preview)"
+            >
+              Refine Edge…
             </button>
             <button
               type="button"

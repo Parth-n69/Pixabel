@@ -19,6 +19,9 @@ import { ShortcutsModal } from './ShortcutsModal.jsx';
 import { ImageSizeDialog } from './ImageSizeDialog.jsx';
 import { CanvasSizeDialog } from './CanvasSizeDialog.jsx';
 import { StickersPanel } from './StickersPanel.jsx';
+import { RefineEdgeDialog } from './RefineEdgeDialog.jsx';
+import { ColorRangeDialog } from './ColorRangeDialog.jsx';
+import { ModifySelectionDialog } from './ModifySelectionDialog.jsx';
 import './editor.css';
 import './LayersPanel.css';
 import './PropertiesPanel.css';
@@ -73,7 +76,24 @@ export function EditorPage() {
     contiguous: true,
   });
 
+  const [wandSettings, setWandSettings] = useState({
+    tolerance: 32,
+    contiguous: true,
+    antiAlias: true,
+    sampleAllLayers: true,
+  });
+  const [isWandBusy, setIsWandBusy] = useState(false);
+  const [isRefineEdgeOpen, setIsRefineEdgeOpen] = useState(false);
+  const [isColorRangeOpen, setIsColorRangeOpen] = useState(false);
+  const [modifySelectionMode, setModifySelectionMode] = useState(null);
+
   const autosaveTimerRef = useRef(null);
+
+  useEffect(() => {
+    const onBusy = (e) => setIsWandBusy(Boolean(e.detail));
+    window.addEventListener('pixabel:wand-busy', onBusy);
+    return () => window.removeEventListener('pixabel:wand-busy', onBusy);
+  }, []);
 
   const announce = useCallback((msg) => {
     setLiveAnnouncement('');
@@ -97,6 +117,14 @@ export function EditorPage() {
     setBucketSettings((prev) => {
       const next = { ...prev, ...updates };
       viewportRef.current?.adapter?.setBucketSettings(next);
+      return next;
+    });
+  }, []);
+
+  const handleUpdateWandSettings = useCallback((updates) => {
+    setWandSettings((prev) => {
+      const next = { ...prev, ...updates };
+      viewportRef.current?.adapter?.setWandSettings(next);
       return next;
     });
   }, []);
@@ -130,6 +158,8 @@ export function EditorPage() {
           ? 'Freehand lasso selection tool active'
           : tool === 'select-poly'
           ? 'Polygonal lasso selection tool active'
+          : tool === 'select-wand'
+          ? 'Magic wand selection tool active'
           : tool === 'text'
           ? 'Text tool active'
           : tool === 'shape'
@@ -491,6 +521,11 @@ export function EditorPage() {
           handleSelectTool('select-lasso');
           return;
         }
+        if (key === 'w' || key === 'W') {
+          e.preventDefault();
+          handleSelectTool('select-wand');
+          return;
+        }
         if (key === 'h' || key === 'H') {
           e.preventDefault();
           handleSelectTool('hand');
@@ -839,6 +874,12 @@ export function EditorPage() {
         onFillSelection={handleFillSelection}
         onClearSelection={handleClearSelection}
         onLayerViaCopy={handleLayerViaCopy}
+        wandSettings={wandSettings}
+        onUpdateWandSettings={handleUpdateWandSettings}
+        isWandBusy={isWandBusy}
+        onOpenColorRange={() => setIsColorRangeOpen(true)}
+        onOpenModifySelection={(mode) => setModifySelectionMode(mode)}
+        onOpenRefineEdge={() => setIsRefineEdgeOpen(true)}
       />
 
       <div className="editor-body">
@@ -1028,6 +1069,30 @@ export function EditorPage() {
         onClose={() => setIsCanvasSizeOpen(false)}
         store={storeRef.current}
         viewportRef={viewportRef}
+      />
+
+      {/* ── Refine Edge Dialog ── */}
+      <RefineEdgeDialog
+        isOpen={isRefineEdgeOpen}
+        onClose={() => setIsRefineEdgeOpen(false)}
+        store={storeRef.current}
+        viewportRef={viewportRef}
+      />
+
+      {/* ── Select > Color Range Dialog ── */}
+      <ColorRangeDialog
+        isOpen={isColorRangeOpen}
+        onClose={() => setIsColorRangeOpen(false)}
+        store={storeRef.current}
+        viewportRef={viewportRef}
+        defaultColor={brushSettings.color}
+      />
+
+      {/* ── Modify Selection Dialog (Grow / Shrink / Smooth / Feather) ── */}
+      <ModifySelectionDialog
+        mode={modifySelectionMode}
+        onClose={() => setModifySelectionMode(null)}
+        store={storeRef.current}
       />
 
       {/* ── Offer to create a paint layer modal ── */}
