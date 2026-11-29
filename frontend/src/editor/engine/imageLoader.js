@@ -190,31 +190,18 @@ export async function mergeLayersDown(store, assetStore, upperLayerId) {
 }
 
 /**
- * Flatten all layers into a single image layer.
+ * Flatten all layers into a single image layer (respecting groups, masks, and clipping).
  */
 export async function flattenAllLayers(store, assetStore) {
   const doc = store.getState().document;
   if (doc.layers.length === 0) return;
 
-  await loadDocumentFonts(doc);
+  const { renderDocumentToBlob } = await import('./exportEngine.js');
+  const { blob } = await renderDocumentToBlob(doc, assetStore, {
+    format: 'png',
+    scale: 1,
+  });
 
-  const canvas = document.createElement('canvas');
-  canvas.width = doc.width;
-  canvas.height = doc.height;
-  const ctx = canvas.getContext('2d');
-
-  if (doc.background) {
-    ctx.fillStyle = doc.background;
-    ctx.fillRect(0, 0, doc.width, doc.height);
-  }
-
-  for (const layer of doc.layers) {
-    if (layer.visible) {
-      await drawLayerToCtx(ctx, layer, assetStore);
-    }
-  }
-
-  const blob = await new Promise((res) => canvas.toBlob(res, 'image/png'));
   const assetId = `flattened-${createLayerId()}`;
   assetStore.add(assetId, blob);
 
@@ -227,6 +214,36 @@ export async function flattenAllLayers(store, assetStore) {
   if (updated.layers[0]) {
     store.getState().setSelectedLayerId(updated.layers[0].id);
   }
+}
+
+/**
+ * Merge a group (and all its descendants, mask, opacity, blend mode) into a single layer.
+ */
+export async function mergeGroupLayers(store, assetStore, groupId) {
+  const doc = store.getState().document;
+  const group = doc.layers.find((l) => l.id === groupId && l.type === 'group');
+  if (!group) return false;
+
+  const { renderGroupToBlob } = await import('./exportEngine.js');
+  const blob = await renderGroupToBlob(doc, groupId, assetStore);
+  if (!blob) return false;
+
+  const assetId = `merged-group-${createLayerId()}`;
+  assetStore.add(assetId, blob);
+
+  store.getState().dispatch({
+    type: 'mergeGroup',
+    groupId,
+    assetId,
+    width: doc.width,
+    height: doc.height,
+  });
+
+  const merged = store.getState().document.layers.find((l) => l.assetId === assetId);
+  if (merged) {
+    store.getState().setSelectedLayerId(merged.id);
+  }
+  return true;
 }
 
 export function drawTextLayerToCtx(ctx, layer) {

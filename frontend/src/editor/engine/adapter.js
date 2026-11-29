@@ -6,7 +6,7 @@
  * single source of truth.
  */
 import { Canvas, FabricImage, IText, Rect, Pattern, Shadow, filters } from 'fabric';
-import { createDefaultLayer } from '../document/schema.js';
+import { createDefaultLayer, isLayerEffectivelyVisible } from '../document/schema.js';
 import { loadFont, loadDocumentFonts } from './fonts.js';
 import { createFabricShape, getShapeGeometryKey } from './shapes.js';
 import { PaintEngine } from './paintEngine.js';
@@ -129,7 +129,12 @@ export class FabricAdapter {
       }
       if (state.selectedLayerId !== prevState.selectedLayerId) {
         this._syncSelection(state.selectedLayerId);
-        if (state.showMaskOverlay) {
+        const involvesGroup = state.document.layers.some(
+          (l) =>
+            l.type === 'group' &&
+            (l.id === state.selectedLayerId || l.id === prevState.selectedLayerId)
+        );
+        if (state.showMaskOverlay || involvesGroup) {
           this._syncLayers(state.document, state.comparingLayerId);
         }
       }
@@ -1063,19 +1068,49 @@ export class FabricAdapter {
     const offCtx = off.getContext('2d');
     if (!offCtx) return off;
 
-    const origRender = obj._origRender || obj.render.bind(obj);
-    const prevOpacity = obj.opacity;
-    const prevComp = obj.globalCompositeOperation;
-    const prevVisible = obj.visible;
+    if (layer.type === 'group') {
+      const doc = this._store.getState().document;
+      const children = doc.layers.filter((l) => l.visible && l.parentId === layer.id);
+      let clipBaseCanvas = null;
+      for (let i = 0; i < children.length; i++) {
+        const child = children[i];
+        const childObj = this._objectMap.get(child.id);
+        if (!childObj) continue;
+        const childOff = this._renderObjectToOffscreen(childObj, child, docWidth, docHeight);
+        if (child.clipToBelow && clipBaseCanvas) {
+          const cCtx = childOff.getContext('2d');
+          if (cCtx) {
+            cCtx.save();
+            cCtx.globalCompositeOperation = 'destination-in';
+            cCtx.drawImage(clipBaseCanvas, 0, 0);
+            cCtx.restore();
+          }
+        }
+        if (!child.clipToBelow) {
+          clipBaseCanvas = childOff;
+        }
+        offCtx.save();
+        offCtx.globalAlpha = child.opacity ?? 1;
+        offCtx.globalCompositeOperation =
+          child.blendMode === 'normal' || !child.blendMode ? 'source-over' : child.blendMode;
+        offCtx.drawImage(childOff, 0, 0);
+        offCtx.restore();
+      }
+    } else {
+      const origRender = obj._origRender || obj.render.bind(obj);
+      const prevOpacity = obj.opacity;
+      const prevComp = obj.globalCompositeOperation;
+      const prevVisible = obj.visible;
 
-    obj.opacity = 1;
-    obj.globalCompositeOperation = 'source-over';
-    obj.visible = true;
-    origRender.call(obj, offCtx);
+      obj.opacity = 1;
+      obj.globalCompositeOperation = 'source-over';
+      obj.visible = true;
+      origRender.call(obj, offCtx);
 
-    obj.opacity = prevOpacity;
-    obj.globalCompositeOperation = prevComp;
-    obj.visible = prevVisible;
+      obj.opacity = prevOpacity;
+      obj.globalCompositeOperation = prevComp;
+      obj.visible = prevVisible;
+    }
 
     if (layer?.mask?.enabled && layer.mask.assetId) {
       const maskCanvas = this._ensureMaskCanvas(layer);
@@ -1240,6 +1275,30 @@ export class FabricAdapter {
 
   async _ensureLayerObject(layer) {
     if (this._objectMap.has(layer.id) || this._loading.has(layer.id)) return;
+
+    if (layer.type === 'group') {
+      const doc = this._store.getState().document;
+      const groupObj = new Rect({
+        originX: 'left',
+        originY: 'top',
+        left: layer.x || 0,
+        top: layer.y || 0,
+        width: Math.max(1, doc.width),
+        height: Math.max(1, doc.height),
+        fill: 'transparent',
+        stroke: null,
+        strokeWidth: 0,
+        objectCaching: false,
+        selectable: false,
+        evented: false,
+      });
+      groupObj._layerId = layer.id;
+      groupObj._isGroup = true;
+      this._objectMap.set(layer.id, groupObj);
+      this._canvas.add(groupObj);
+      groupObj.setCoords();
+      return;
+    }
 
     if (layer.type === 'paint') {
       let canvas = this._paintWorkingCanvases.get(layer.id);
@@ -1433,8 +1492,8 @@ export class FabricAdapter {
       const layer = doc.layers[i];
       let obj = this._objectMap.get(layer.id);
 
-      // Need to load a new layer image, text, shape, paint, or fill object
-      if (!obj && (layer.assetId || layer.type === 'text' || layer.type === 'shape' || layer.type === 'paint' || layer.type === 'fill') && !this._loading.has(layer.id)) {
+      // Need to load a new layer image, text, shape, paint, fill, or group object
+      if (!obj && (layer.assetId || layer.type === 'text' || layer.type === 'shape' || layer.type === 'paint' || layer.type === 'fill' || layer.type === 'group') && !this._loading.has(layer.id)) {
         this._ensureLayerObject(layer).then(() => {
           this._syncLayers(this._store.getState().document, this._store.getState().comparingLayerId);
         });
@@ -1443,10 +1502,13 @@ export class FabricAdapter {
       if (!obj) continue;
 
       const isComparingSession = Boolean(this._store.getState().isComparingSession);
+      const selectedId = this._store.getState().selectedLayerId;
+      const effVisible = isLayerEffectivelyVisible(doc.layers, layer);
       const isInteractive =
         !isComparingSession &&
         !layer.locked &&
-        !this._isSelectionTool(this._activeTool);
+        !this._isSelectionTool(this._activeTool) &&
+        (layer.type !== 'group' || selectedId === layer.id);
 
       if (obj._isText) {
         if (!obj.isEditing && obj.text !== (layer.text || 'Text')) {
@@ -1563,7 +1625,7 @@ export class FabricAdapter {
         flipX: layer.flipX,
         flipY: layer.flipY,
         opacity: layer.opacity,
-        visible: layer.visible,
+        visible: effVisible,
         selectable: isInteractive,
         evented: isInteractive,
         globalCompositeOperation:
@@ -1625,16 +1687,15 @@ export class FabricAdapter {
       }
     }
 
-    // Wire mask & clipping-mask compositing identically to exportEngine
+    // Wire mask, clipping-mask & isolated group compositing identically to exportEngine
     const curState = this._store.getState();
     const showMaskOverlay = Boolean(curState.showMaskOverlay);
-    const selectedId = curState.selectedLayerId;
+    const curSelectedId = curState.selectedLayerId;
     let currentClipBaseObj = null;
     let currentClipBaseLayer = null;
 
     for (let i = 0; i < doc.layers.length; i++) {
       const layer = doc.layers[i];
-      if (!layer.visible) continue;
       const obj = this._objectMap.get(layer.id);
       if (!obj) continue;
 
@@ -1642,10 +1703,20 @@ export class FabricAdapter {
         obj._origRender = obj.render;
       }
 
+      if (!isLayerEffectivelyVisible(doc.layers, layer)) {
+        continue;
+      }
+
+      // Children inside a group are rendered by their root group's isolated offscreen composite
+      if (layer.parentId) {
+        obj.render = () => {};
+        continue;
+      }
+
       const hasActiveMask = Boolean(layer.mask && layer.mask.enabled && layer.mask.assetId);
       const isClipped = Boolean(layer.clipToBelow && currentClipBaseObj);
       const showRedOverlay = Boolean(
-        showMaskOverlay && layer.id === selectedId && layer.mask?.assetId
+        showMaskOverlay && layer.id === curSelectedId && layer.mask?.assetId
       );
 
       if (hasActiveMask || showRedOverlay) {
@@ -1656,7 +1727,7 @@ export class FabricAdapter {
       obj._clipBaseLayer = isClipped ? currentClipBaseLayer : null;
       obj._showRedOverlay = showRedOverlay;
 
-      if (hasActiveMask || isClipped || showRedOverlay) {
+      if (layer.type === 'group' || hasActiveMask || isClipped || showRedOverlay) {
         obj.render = (ctx) => this._renderMaskedObject(obj, layer, ctx);
       } else {
         obj.render = obj._origRender;

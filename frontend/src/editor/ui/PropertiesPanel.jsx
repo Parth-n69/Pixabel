@@ -2048,7 +2048,7 @@ export function PropertiesPanel({
       </div>
 
       {/* ── Adjustments Section ─────────────────────────── */}
-      {layer.type !== 'text' && layer.type !== 'shape' && layer.type !== 'paint' && layer.type !== 'fill' && (
+      {layer.type !== 'text' && layer.type !== 'shape' && layer.type !== 'paint' && layer.type !== 'fill' && layer.type !== 'group' && (
         <div className="props-panel__section">
           <div className="props-panel__sec-header">
             <span className="props-panel__label" style={{ marginBottom: 0 }}>
@@ -2295,7 +2295,7 @@ export function PropertiesPanel({
       )}
 
       {/* ── AI Edit Section ─────────────────────────────── */}
-      {layer.type !== 'text' && layer.type !== 'shape' && layer.type !== 'paint' && layer.type !== 'fill' && (
+      {layer.type !== 'text' && layer.type !== 'shape' && layer.type !== 'paint' && layer.type !== 'fill' && layer.type !== 'group' && (
         <div className="props-panel__section">
           <div className="props-panel__sec-header">
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>

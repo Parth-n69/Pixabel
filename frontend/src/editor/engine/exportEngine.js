@@ -94,18 +94,92 @@ export async function renderDocumentToCanvas(doc, assetStore, options = {}) {
   ctx.save();
   ctx.scale(effectiveScale, effectiveScale);
 
-  // Render ONLY visible layers from bottom to top with offscreen mask & clipping compositing
-  const visibleLayers = doc.layers.filter((l) => l.visible);
+  const docW = Math.max(1, doc.width || 1024);
+  const docH = Math.max(1, doc.height || 1024);
+  await renderLayerSubtreeToCtx(ctx, doc.layers, null, docW, docH, assetStore);
+
+  ctx.restore();
+
+  return { canvas, width, height, effectiveScale };
+}
+
+/**
+ * Recursively render visible layers sharing `parentId` (bottom-to-top)
+ * with isolated groups, layer masks, and clipping masks.
+ */
+export async function renderLayerSubtreeToCtx(
+  ctx,
+  layers,
+  parentId,
+  docWidth,
+  docHeight,
+  assetStore
+) {
+  const siblings = layers.filter(
+    (l) => l.visible && (parentId ? l.parentId === parentId : !l.parentId)
+  );
   let currentClipBaseCanvas = null;
 
-  for (let i = 0; i < visibleLayers.length; i++) {
-    const layer = visibleLayers[i];
+  for (let i = 0; i < siblings.length; i++) {
+    const layer = siblings[i];
     const hasActiveMask = Boolean(layer.mask && layer.mask.enabled && layer.mask.assetId);
     const isClipped = Boolean(layer.clipToBelow && currentClipBaseCanvas);
     const isClipBase =
       !layer.clipToBelow &&
-      i + 1 < visibleLayers.length &&
-      visibleLayers[i + 1].clipToBelow;
+      i + 1 < siblings.length &&
+      siblings[i + 1].clipToBelow;
+
+    if (layer.type === 'group') {
+      const groupOff = document.createElement('canvas');
+      groupOff.width = docWidth;
+      groupOff.height = docHeight;
+      const groupCtx = groupOff.getContext('2d');
+      if (groupCtx) {
+        await renderLayerSubtreeToCtx(
+          groupCtx,
+          layers,
+          layer.id,
+          docWidth,
+          docHeight,
+          assetStore
+        );
+
+        if (hasActiveMask) {
+          const maskImg = await loadMaskImage(assetStore, layer.mask.assetId);
+          if (maskImg) {
+            const alphaCanvas = buildAlphaMaskCanvas(
+              maskImg,
+              layer.mask,
+              docWidth,
+              docHeight
+            );
+            groupCtx.save();
+            groupCtx.globalCompositeOperation = 'destination-in';
+            groupCtx.drawImage(alphaCanvas, 0, 0);
+            groupCtx.restore();
+          }
+        }
+
+        if (isClipped && currentClipBaseCanvas) {
+          groupCtx.save();
+          groupCtx.globalCompositeOperation = 'destination-in';
+          groupCtx.drawImage(currentClipBaseCanvas, 0, 0);
+          groupCtx.restore();
+        }
+      }
+
+      if (!layer.clipToBelow) {
+        currentClipBaseCanvas = isClipBase ? groupOff : null;
+      }
+
+      ctx.save();
+      ctx.globalAlpha = layer.opacity ?? 1;
+      ctx.globalCompositeOperation =
+        layer.blendMode === 'normal' || !layer.blendMode ? 'source-over' : layer.blendMode;
+      ctx.drawImage(groupOff, 0, 0);
+      ctx.restore();
+      continue;
+    }
 
     if (!hasActiveMask && !isClipped && !isClipBase) {
       await drawLayerToCtx(ctx, layer, assetStore);
@@ -114,8 +188,8 @@ export async function renderDocumentToCanvas(doc, assetStore, options = {}) {
     }
 
     const off = document.createElement('canvas');
-    off.width = Math.max(1, doc.width || 1024);
-    off.height = Math.max(1, doc.height || 1024);
+    off.width = docWidth;
+    off.height = docHeight;
     const offCtx = off.getContext('2d');
     if (!offCtx) continue;
 
@@ -154,10 +228,51 @@ export async function renderDocumentToCanvas(doc, assetStore, options = {}) {
     ctx.drawImage(off, 0, 0);
     ctx.restore();
   }
+}
 
-  ctx.restore();
+/**
+ * Render a single group (including its mask, opacity, blendMode, and descendants)
+ * into a PNG Blob for Merge Group (Ctrl+E).
+ */
+export async function renderGroupToBlob(doc, groupId, assetStore) {
+  const group = doc.layers.find((l) => l.id === groupId && l.type === 'group');
+  if (!group) return null;
 
-  return { canvas, width, height, effectiveScale };
+  await loadDocumentFonts(doc);
+  const w = Math.max(1, doc.width || 1024);
+  const h = Math.max(1, doc.height || 1024);
+
+  const groupOff = document.createElement('canvas');
+  groupOff.width = w;
+  groupOff.height = h;
+  const groupCtx = groupOff.getContext('2d');
+  if (!groupCtx) return null;
+
+  await renderLayerSubtreeToCtx(groupCtx, doc.layers, group.id, w, h, assetStore);
+
+  if (group.mask?.enabled && group.mask.assetId) {
+    const maskImg = await loadMaskImage(assetStore, group.mask.assetId);
+    if (maskImg) {
+      const alphaCanvas = buildAlphaMaskCanvas(maskImg, group.mask, w, h);
+      groupCtx.save();
+      groupCtx.globalCompositeOperation = 'destination-in';
+      groupCtx.drawImage(alphaCanvas, 0, 0);
+      groupCtx.restore();
+    }
+  }
+
+  const finalCanvas = document.createElement('canvas');
+  finalCanvas.width = w;
+  finalCanvas.height = h;
+  const finalCtx = finalCanvas.getContext('2d');
+  if (!finalCtx) return null;
+
+  finalCtx.globalAlpha = group.opacity ?? 1;
+  finalCtx.drawImage(groupOff, 0, 0);
+
+  return new Promise((resolve) => {
+    finalCanvas.toBlob((blob) => resolve(blob), 'image/png');
+  });
 }
 
 /**

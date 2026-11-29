@@ -3,8 +3,10 @@ import {
   loadImageIntoEditor,
   mergeLayersDown,
   flattenAllLayers,
+  mergeGroupLayers,
 } from '../engine/imageLoader.js';
 import { isGradient, gradientToCss } from '../engine/gradients.js';
+import { getLayerDepth } from '../document/schema.js';
 
 /**
  * LayersPanel — layer list with thumbnails, reorder, rename, visibility,
@@ -19,6 +21,7 @@ export function LayersPanel({
 }) {
   const [layers, setLayers] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
+  const [multiSelectedIds, setMultiSelectedIds] = useState([]);
   const [editingMaskLayerId, setEditingMaskLayerId] = useState(null);
   const [hasSelection, setHasSelection] = useState(false);
   const [editingId, setEditingId] = useState(null);
@@ -61,6 +64,8 @@ export function LayersPanel({
               l.locked === nl.locked &&
               l.assetId === nl.assetId &&
               l.clipToBelow === nl.clipToBelow &&
+              l.parentId === nl.parentId &&
+              l.expanded === nl.expanded &&
               JSON.stringify(l.mask) === JSON.stringify(nl.mask) &&
               (isGradient(l.fill) ? JSON.stringify(l.fill) === JSON.stringify(nl.fill) : l.fill === nl.fill)
             );
@@ -131,12 +136,37 @@ export function LayersPanel({
       setDragOverIdx(null);
       return;
     }
-    // layers array is reversed for display; convert back to doc indices
+    const draggedLayer = layers[dragIdx];
+    const targetLayer = layers[dropIdx];
     const docLength = layers.length;
-    const fromDoc = docLength - 1 - dragIdx;
     const toDoc = docLength - 1 - dropIdx;
-    const layerId = layers[dragIdx].id;
-    dispatch({ type: 'reorderLayer', layerId, toIndex: toDoc });
+
+    if (targetLayer.type === 'group') {
+      // Drop onto a group header -> place inside that group
+      try {
+        dispatch({
+          type: 'setLayerParent',
+          layerId: draggedLayer.id,
+          parentId: targetLayer.id,
+        });
+      } catch {
+        // Ignore if max depth exceeded
+      }
+    } else if ((draggedLayer.parentId ?? null) !== (targetLayer.parentId ?? null)) {
+      // Dragged across group boundary -> move into target layer's parent
+      try {
+        dispatch({
+          type: 'setLayerParent',
+          layerId: draggedLayer.id,
+          parentId: targetLayer.parentId ?? null,
+          toIndex: toDoc,
+        });
+      } catch {
+        // Ignore if max depth exceeded
+      }
+    } else {
+      dispatch({ type: 'reorderLayer', layerId: draggedLayer.id, toIndex: toDoc });
+    }
     setDragIdx(null);
     setDragOverIdx(null);
   };
@@ -278,6 +308,51 @@ export function LayersPanel({
   const selectedRevIdx = layers.findIndex((l) => l.id === selectedId);
   const canClipSelected = Boolean(selectedLayer && selectedRevIdx !== -1 && selectedRevIdx < layers.length - 1);
 
+  const isAnyAncestorCollapsed = (layer) => {
+    if (!layer?.parentId) return false;
+    const byId = new Map(layers.map((l) => [l.id, l]));
+    let cur = byId.get(layer.parentId);
+    const seen = new Set();
+    while (cur && !seen.has(cur.id)) {
+      if (cur.expanded === false) return true;
+      seen.add(cur.id);
+      cur = cur.parentId ? byId.get(cur.parentId) : null;
+    }
+    return false;
+  };
+
+  const handleGroupSelected = () => {
+    const ids =
+      multiSelectedIds.length > 0
+        ? multiSelectedIds
+        : selectedId
+        ? [selectedId]
+        : [];
+    if (ids.length === 0) return;
+    const groupId = `group-${Date.now()}`;
+    try {
+      dispatch({ type: 'groupLayers', layerIds: ids, groupId });
+      setMultiSelectedIds([]);
+      select(groupId);
+    } catch {
+      // Max nesting depth reached
+    }
+  };
+
+  const handleUngroupSelected = (groupId) => {
+    const targetId = groupId || selectedId;
+    if (!targetId) return;
+    dispatch({ type: 'ungroupLayers', groupId: targetId });
+    setContextMenu(null);
+  };
+
+  const handleMergeGroup = async (groupId) => {
+    const targetId = groupId || selectedId;
+    if (!targetId) return;
+    setContextMenu(null);
+    await mergeGroupLayers(store, assetStore, targetId);
+  };
+
   // ── Render ──────────────────────────────────────────────────
 
   return (
@@ -306,8 +381,10 @@ export function LayersPanel({
       ) : (
         <ul className="layers-panel__list" role="listbox" aria-label="Layer list">
           {layers.map((layer, idx) => {
-            const isSelected = layer.id === selectedId;
-            const isEditingMask = isSelected && editingMaskLayerId === layer.id && Boolean(layer.mask);
+            if (isAnyAncestorCollapsed(layer)) return null;
+            const depth = getLayerDepth(layers, layer.id);
+            const isSelected = layer.id === selectedId || multiSelectedIds.includes(layer.id);
+            const isEditingMask = layer.id === selectedId && editingMaskLayerId === layer.id && Boolean(layer.mask);
             const isDragTarget = dragOverIdx === idx && dragIdx !== idx;
             const maskThumbUrl = getMaskThumbnailUrl(layer);
 
@@ -323,12 +400,25 @@ export function LayersPanel({
                   (isDragTarget ? ' layers-panel__item--dragover' : '') +
                   (dragIdx === idx ? ' layers-panel__item--dragging' : '')
                 }
+                style={{ paddingLeft: `${8 + depth * 14 + (layer.clipToBelow ? 10 : 0)}px` }}
                 onClick={(e) => {
                   if (e.altKey && idx < layers.length - 1) {
                     e.stopPropagation();
                     handleToggleClip(layer, idx);
                     return;
                   }
+                  if (e.ctrlKey || e.metaKey) {
+                    e.stopPropagation();
+                    setMultiSelectedIds((prev) => {
+                      const base = prev.length ? prev : (selectedId ? [selectedId] : []);
+                      return base.includes(layer.id)
+                        ? base.filter((id) => id !== layer.id)
+                        : [...base, layer.id];
+                    });
+                    select(layer.id);
+                    return;
+                  }
+                  setMultiSelectedIds([]);
                   select(layer.id);
                 }}
                 onContextMenu={(e) => {
@@ -342,6 +432,22 @@ export function LayersPanel({
                 onDrop={(e) => handleDrop(e, idx)}
                 onDragEnd={handleDragEnd}
               >
+                {layer.type === 'group' && (
+                  <button
+                    type="button"
+                    className="layers-panel__ctrl-btn"
+                    style={{ marginRight: '-2px', fontSize: '10px' }}
+                    title={layer.expanded !== false ? 'Collapse group' : 'Expand group'}
+                    aria-label={`${layer.expanded !== false ? 'Collapse' : 'Expand'} ${layer.name}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      dispatch({ type: 'toggleGroupExpanded', groupId: layer.id });
+                    }}
+                  >
+                    {layer.expanded !== false ? '▾' : '▸'}
+                  </button>
+                )}
+
                 {layer.clipToBelow && (
                   <span className="layers-panel__clip-arrow" title="Clipped to layer below">
                     ↳
@@ -361,7 +467,11 @@ export function LayersPanel({
                   }}
                   title="Click to edit layer pixels"
                 >
-                  {layer.type === 'text' ? (
+                  {layer.type === 'group' ? (
+                    <div className="layers-panel__thumb-text" title="Layer Group" style={{ color: 'var(--accent-gold, #d4af37)' }}>
+                      📁
+                    </div>
+                  ) : layer.type === 'text' ? (
                     <div className="layers-panel__thumb-text" title="Text Layer">
                       T
                     </div>
@@ -666,6 +776,37 @@ export function LayersPanel({
         >
           ↳ Clip
         </button>
+
+        {/* Group / Ungroup / Merge Group */}
+        <button
+          type="button"
+          className="editor-btn"
+          disabled={!selectedId}
+          onClick={handleGroupSelected}
+          title="Group selected layer(s) (Ctrl+G)"
+        >
+          📁 Group
+        </button>
+        {selectedLayer?.type === 'group' && (
+          <>
+            <button
+              type="button"
+              className="editor-btn"
+              onClick={() => handleUngroupSelected(selectedLayer.id)}
+              title="Ungroup (Ctrl+Shift+G)"
+            >
+              Ungroup
+            </button>
+            <button
+              type="button"
+              className="editor-btn"
+              onClick={() => handleMergeGroup(selectedLayer.id)}
+              title="Merge Group into one layer (Ctrl+E)"
+            >
+              Merge Grp
+            </button>
+          </>
+        )}
       </div>
 
       {/* Right-click context menu */}

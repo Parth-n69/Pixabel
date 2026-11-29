@@ -73,6 +73,15 @@ export const DEFAULT_LAYER_BASE = Object.freeze({
   flipY: false,
   mask: null, // null | { assetId: string, enabled: boolean, inverted: boolean }
   clipToBelow: false,
+  parentId: null,
+});
+
+export const MAX_GROUP_DEPTH = 3;
+
+export const DEFAULT_GROUP_LAYER = Object.freeze({
+  type: 'group',
+  name: 'Group',
+  expanded: true,
 });
 
 export const DEFAULT_IMAGE_LAYER = Object.freeze({
@@ -163,6 +172,9 @@ export function createDefaultLayer(overrides = {}) {
     case 'fill':
       typeDefaults = DEFAULT_FILL_LAYER;
       break;
+    case 'group':
+      typeDefaults = DEFAULT_GROUP_LAYER;
+      break;
     case 'image':
     default:
       typeDefaults = DEFAULT_IMAGE_LAYER;
@@ -229,8 +241,80 @@ export function createDefaultLayer(overrides = {}) {
     }
     : null;
   layer.clipToBelow = Boolean(overrides.clipToBelow);
+  layer.parentId = overrides.parentId ?? null;
+  if (layer.type === 'group') {
+    layer.expanded = overrides.expanded !== undefined ? Boolean(overrides.expanded) : true;
+  }
 
   return layer;
+}
+
+/**
+ * Compute nesting depth of a layer (0 = root, 1 = inside 1 group, etc.).
+ */
+export function getLayerDepth(layers, layerId) {
+  if (!Array.isArray(layers) || !layerId) return 0;
+  const byId = new Map(layers.map((l) => [l.id, l]));
+  let depth = 0;
+  let cur = byId.get(layerId);
+  const seen = new Set();
+  while (cur && cur.parentId && !seen.has(cur.parentId)) {
+    seen.add(cur.parentId);
+    depth++;
+    cur = byId.get(cur.parentId);
+  }
+  return depth;
+}
+
+/**
+ * Compute maximum subtree depth below a layer (0 for leaf or empty group).
+ */
+export function getSubtreeHeight(layers, rootId) {
+  if (!Array.isArray(layers) || !rootId) return 0;
+  const children = layers.filter((l) => l.parentId === rootId);
+  if (children.length === 0) return 0;
+  let maxH = 0;
+  for (const c of children) {
+    const h = 1 + getSubtreeHeight(layers, c.id);
+    if (h > maxH) maxH = h;
+  }
+  return maxH;
+}
+
+/**
+ * Collect all descendant IDs of a group.
+ */
+export function getDescendantIds(layers, groupId) {
+  const result = new Set();
+  if (!Array.isArray(layers) || !groupId) return result;
+  let added = true;
+  while (added) {
+    added = false;
+    for (const l of layers) {
+      if (l.parentId && (l.parentId === groupId || result.has(l.parentId)) && !result.has(l.id)) {
+        result.add(l.id);
+        added = true;
+      }
+    }
+  }
+  return result;
+}
+
+/**
+ * Check whether `layerId` or any of its ancestors is hidden / locked.
+ */
+export function isLayerEffectivelyVisible(layers, layer) {
+  if (!layer || !layer.visible) return false;
+  if (!layer.parentId) return true;
+  const byId = new Map(layers.map((l) => [l.id, l]));
+  let cur = byId.get(layer.parentId);
+  const seen = new Set();
+  while (cur && !seen.has(cur.id)) {
+    if (!cur.visible) return false;
+    seen.add(cur.id);
+    cur = cur.parentId ? byId.get(cur.parentId) : null;
+  }
+  return true;
 }
 
 /** Create a document with sensible defaults, overridden by `overrides`. */
@@ -296,6 +380,8 @@ export function migrate(doc) {
         }
         : null,
       clipToBelow: Boolean(rawLayer.clipToBelow),
+      parentId: rawLayer.parentId ?? null,
+      ...(type === 'group' ? { expanded: rawLayer.expanded ?? true } : {}),
       // Ensure adjustments
       adjustments: {
         ...DEFAULT_ADJUSTMENTS,

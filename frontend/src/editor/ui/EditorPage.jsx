@@ -5,7 +5,7 @@ import { createDefaultDocument, createDefaultLayer } from '../document/schema.js
 import { createDefaultLinearGradient } from '../engine/gradients.js';
 import { selectAllMask, invertSelectionMask } from '../engine/selectionEngine.js';
 import { AssetStore } from '../engine/assetStore.js';
-import { loadImageUrlIntoEditor } from '../engine/imageLoader.js';
+import { loadImageUrlIntoEditor, mergeGroupLayers } from '../engine/imageLoader.js';
 import { Storage } from '../../lib/storage.js';
 import { saveDraft, loadDraft, clearDraft } from '../document/persistence.js';
 import { useToast } from '../../components/Toast.jsx';
@@ -417,7 +417,49 @@ export function EditorPage() {
         return;
       }
 
-      // 3b. Selection shortcuts: Ctrl+A (Select All), Ctrl+Shift+A (Deselect), Ctrl+Shift+I (Invert), Ctrl+J (Layer via Copy)
+      // 3b. Group shortcuts: Ctrl+G (Group), Ctrl+Shift+G (Ungroup), Ctrl+E (Merge group)
+      if (cmdOrCtrl && !e.shiftKey && (key === 'g' || key === 'G')) {
+        e.preventDefault();
+        const selId = store.getState().selectedLayerId;
+        if (selId) {
+          const groupId = `group-${Date.now()}`;
+          try {
+            store.getState().dispatch({
+              type: 'groupLayers',
+              layerIds: [selId],
+              groupId,
+            });
+            store.getState().setSelectedLayerId(groupId);
+            announce('Layer grouped');
+          } catch (err) {
+            showToast(err.message || 'Max group nesting depth (3) reached', 'info');
+          }
+        }
+        return;
+      }
+      if (cmdOrCtrl && e.shiftKey && (key === 'g' || key === 'G')) {
+        e.preventDefault();
+        const selId = store.getState().selectedLayerId;
+        const selLayer = store.getState().document.layers.find((l) => l.id === selId);
+        if (selLayer?.type === 'group') {
+          store.getState().dispatch({ type: 'ungroupLayers', groupId: selLayer.id });
+          announce('Group ungrouped');
+        }
+        return;
+      }
+      if (cmdOrCtrl && !e.shiftKey && (key === 'e' || key === 'E')) {
+        e.preventDefault();
+        const selId = store.getState().selectedLayerId;
+        const selLayer = store.getState().document.layers.find((l) => l.id === selId);
+        if (selLayer?.type === 'group' && assetStoreRef.current) {
+          mergeGroupLayers(store, assetStoreRef.current, selLayer.id).then((ok) => {
+            if (ok) announce('Group merged');
+          });
+        }
+        return;
+      }
+
+      // 3c. Selection shortcuts: Ctrl+A (Select All), Ctrl+Shift+A (Deselect), Ctrl+Shift+I (Invert), Ctrl+J (Layer via Copy)
       if (cmdOrCtrl && !e.shiftKey && (key === 'a' || key === 'A')) {
         e.preventDefault();
         handleSelectAll();
