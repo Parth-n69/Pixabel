@@ -566,6 +566,16 @@ export function EditorPage() {
           handleSelectTool('shape');
           return;
         }
+        if (key === '\\') {
+          e.preventDefault();
+          store.getState().toggleMaskOverlay();
+          announce(
+            store.getState().showMaskOverlay
+              ? 'Mask overlay shown'
+              : 'Mask overlay hidden'
+          );
+          return;
+        }
         if (key === '?') {
           e.preventDefault();
           setIsShortcutsOpen(true);
@@ -1031,6 +1041,7 @@ export function EditorPage() {
                 <LayersPanel
                   store={storeRef.current}
                   assetStore={assetStoreRef.current}
+                  viewportRef={viewportRef}
                   onNewPaintLayer={() => handleCreatePaintLayer()}
                   onNewFillLayer={(kind) => handleCreateFillLayer(kind)}
                 />

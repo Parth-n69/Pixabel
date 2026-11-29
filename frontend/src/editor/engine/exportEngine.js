@@ -13,6 +13,7 @@
 import { drawLayerToCtx } from './imageLoader.js';
 import { loadDocumentFonts } from './fonts.js';
 import { Storage } from '../../lib/storage.js';
+import { buildAlphaMaskCanvas, loadMaskImage } from './maskEngine.js';
 
 const MAX_EXPORT_DIMENSION = 4096;
 
@@ -93,10 +94,65 @@ export async function renderDocumentToCanvas(doc, assetStore, options = {}) {
   ctx.save();
   ctx.scale(effectiveScale, effectiveScale);
 
-  // Render ONLY visible layers from bottom to top
+  // Render ONLY visible layers from bottom to top with offscreen mask & clipping compositing
   const visibleLayers = doc.layers.filter((l) => l.visible);
-  for (const layer of visibleLayers) {
-    await drawLayerToCtx(ctx, layer, assetStore);
+  let currentClipBaseCanvas = null;
+
+  for (let i = 0; i < visibleLayers.length; i++) {
+    const layer = visibleLayers[i];
+    const hasActiveMask = Boolean(layer.mask && layer.mask.enabled && layer.mask.assetId);
+    const isClipped = Boolean(layer.clipToBelow && currentClipBaseCanvas);
+    const isClipBase =
+      !layer.clipToBelow &&
+      i + 1 < visibleLayers.length &&
+      visibleLayers[i + 1].clipToBelow;
+
+    if (!hasActiveMask && !isClipped && !isClipBase) {
+      await drawLayerToCtx(ctx, layer, assetStore);
+      if (!layer.clipToBelow) currentClipBaseCanvas = null;
+      continue;
+    }
+
+    const off = document.createElement('canvas');
+    off.width = Math.max(1, doc.width || 1024);
+    off.height = Math.max(1, doc.height || 1024);
+    const offCtx = off.getContext('2d');
+    if (!offCtx) continue;
+
+    await drawLayerToCtx(
+      offCtx,
+      { ...layer, opacity: 1, blendMode: 'normal' },
+      assetStore
+    );
+
+    if (hasActiveMask) {
+      const maskImg = await loadMaskImage(assetStore, layer.mask.assetId);
+      if (maskImg) {
+        const alphaCanvas = buildAlphaMaskCanvas(maskImg, layer.mask, off.width, off.height);
+        offCtx.save();
+        offCtx.globalCompositeOperation = 'destination-in';
+        offCtx.drawImage(alphaCanvas, 0, 0);
+        offCtx.restore();
+      }
+    }
+
+    if (isClipped && currentClipBaseCanvas) {
+      offCtx.save();
+      offCtx.globalCompositeOperation = 'destination-in';
+      offCtx.drawImage(currentClipBaseCanvas, 0, 0);
+      offCtx.restore();
+    }
+
+    if (!layer.clipToBelow) {
+      currentClipBaseCanvas = isClipBase ? off : null;
+    }
+
+    ctx.save();
+    ctx.globalAlpha = layer.opacity ?? 1;
+    ctx.globalCompositeOperation =
+      layer.blendMode === 'normal' || !layer.blendMode ? 'source-over' : layer.blendMode;
+    ctx.drawImage(off, 0, 0);
+    ctx.restore();
   }
 
   ctx.restore();

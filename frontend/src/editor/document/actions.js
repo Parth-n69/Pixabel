@@ -86,8 +86,31 @@ export function applyAction(draft, action) {
             assetId: action.mask.assetId ?? null,
             enabled: action.mask.enabled ?? true,
             inverted: Boolean(action.mask.inverted),
+            x: action.mask.x ?? 0,
+            y: action.mask.y ?? 0,
+            scaleX: action.mask.scaleX ?? 1,
+            scaleY: action.mask.scaleY ?? 1,
           }
         : null;
+      break;
+    }
+
+    case 'applyLayerMask': {
+      const layer = requireLayer(draft, action.layerId);
+      if (layer.type !== 'paint') {
+        layer.type = 'image';
+      }
+      layer.assetId = action.assetId;
+      layer.mask = null;
+      if (action.x !== undefined) layer.x = action.x;
+      if (action.y !== undefined) layer.y = action.y;
+      if (action.width !== undefined) layer.width = action.width;
+      if (action.height !== undefined) layer.height = action.height;
+      layer.scaleX = action.scaleX ?? 1;
+      layer.scaleY = action.scaleY ?? 1;
+      layer.rotation = action.rotation ?? 0;
+      layer.flipX = Boolean(action.flipX);
+      layer.flipY = Boolean(action.flipY);
       break;
     }
 
@@ -214,6 +237,10 @@ export function applyAction(draft, action) {
       for (const layer of draft.layers) {
         layer.x = Math.round(layer.x - cropX);
         layer.y = Math.round(layer.y - cropY);
+        if (layer.mask) {
+          layer.mask.x = Math.round((layer.mask.x || 0) - cropX);
+          layer.mask.y = Math.round((layer.mask.y || 0) - cropY);
+        }
       }
       break;
     }
@@ -244,6 +271,12 @@ export function applyAction(draft, action) {
         layer.y = Math.round(layer.y * scaleY);
         layer.scaleX = (layer.scaleX ?? 1) * scaleX;
         layer.scaleY = (layer.scaleY ?? 1) * scaleY;
+        if (layer.mask) {
+          layer.mask.x = Math.round((layer.mask.x || 0) * scaleX);
+          layer.mask.y = Math.round((layer.mask.y || 0) * scaleY);
+          layer.mask.scaleX = (layer.mask.scaleX ?? 1) * scaleX;
+          layer.mask.scaleY = (layer.mask.scaleY ?? 1) * scaleY;
+        }
       }
       break;
     }
@@ -288,6 +321,10 @@ export function applyAction(draft, action) {
       for (const layer of draft.layers) {
         layer.x = Math.round(layer.x + offsetX);
         layer.y = Math.round(layer.y + offsetY);
+        if (layer.mask) {
+          layer.mask.x = Math.round((layer.mask.x || 0) + offsetX);
+          layer.mask.y = Math.round((layer.mask.y || 0) + offsetY);
+        }
       }
       break;
     }

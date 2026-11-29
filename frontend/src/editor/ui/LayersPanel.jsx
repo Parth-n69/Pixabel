@@ -10,14 +10,38 @@ import { isGradient, gradientToCss } from '../engine/gradients.js';
  * LayersPanel — layer list with thumbnails, reorder, rename, visibility,
  * lock, and action buttons.  Top layer first.
  */
-export function LayersPanel({ store, assetStore, onNewPaintLayer, onNewFillLayer }) {
+export function LayersPanel({
+  store,
+  assetStore,
+  viewportRef,
+  onNewPaintLayer,
+  onNewFillLayer,
+}) {
   const [layers, setLayers] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
+  const [editingMaskLayerId, setEditingMaskLayerId] = useState(null);
+  const [hasSelection, setHasSelection] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [editName, setEditName] = useState('');
   const [dragIdx, setDragIdx] = useState(null);
   const [dragOverIdx, setDragOverIdx] = useState(null);
+  const [isMaskMenuOpen, setIsMaskMenuOpen] = useState(false);
+  const [contextMenu, setContextMenu] = useState(null);
   const renameRef = useRef(null);
+  const maskMenuRef = useRef(null);
+
+  useEffect(() => {
+    const closeMenus = (e) => {
+      if (isMaskMenuOpen && maskMenuRef.current && !maskMenuRef.current.contains(e.target)) {
+        setIsMaskMenuOpen(false);
+      }
+      if (contextMenu) {
+        setContextMenu(null);
+      }
+    };
+    window.addEventListener('mousedown', closeMenus);
+    return () => window.removeEventListener('mousedown', closeMenus);
+  }, [isMaskMenuOpen, contextMenu]);
 
   // Subscribe to store (selective update so canvas transforms don't re-render layer list)
   useEffect(() => {
@@ -36,6 +60,8 @@ export function LayersPanel({ store, assetStore, onNewPaintLayer, onNewFillLayer
               l.visible === nl.visible &&
               l.locked === nl.locked &&
               l.assetId === nl.assetId &&
+              l.clipToBelow === nl.clipToBelow &&
+              JSON.stringify(l.mask) === JSON.stringify(nl.mask) &&
               (isGradient(l.fill) ? JSON.stringify(l.fill) === JSON.stringify(nl.fill) : l.fill === nl.fill)
             );
           })
@@ -45,6 +71,11 @@ export function LayersPanel({ store, assetStore, onNewPaintLayer, onNewFillLayer
         return [...next].reverse();
       });
       setSelectedId((prev) => (prev === state.selectedLayerId ? prev : state.selectedLayerId));
+      setEditingMaskLayerId((prev) =>
+        prev === state.editingMaskLayerId ? prev : state.editingMaskLayerId
+      );
+      const nextHasSel = Boolean(state.selection);
+      setHasSelection((prev) => (prev === nextHasSel ? prev : nextHasSel));
     };
     update(store.getState());
     return store.subscribe(update);
@@ -188,6 +219,65 @@ export function LayersPanel({ store, assetStore, onNewPaintLayer, onNewFillLayer
     return assetStore.getUrl(layer.assetId);
   };
 
+  const getMaskThumbnailUrl = (layer) => {
+    if (!layer.mask?.assetId) return null;
+    return assetStore.getUrl(layer.mask.assetId);
+  };
+
+  const handleAddMask = async (layerId, mode) => {
+    if (!layerId) return;
+    await viewportRef?.current?.adapter?.addLayerMask(layerId, mode);
+    setIsMaskMenuOpen(false);
+    setContextMenu(null);
+  };
+
+  const handleToggleMaskEnabled = (layer) => {
+    if (!layer?.mask) return;
+    dispatch({
+      type: 'setLayerMask',
+      layerId: layer.id,
+      mask: { ...layer.mask, enabled: !layer.mask.enabled },
+    });
+    setContextMenu(null);
+  };
+
+  const handleInvertMask = async (layerId) => {
+    await viewportRef?.current?.adapter?.invertLayerMask(layerId);
+    setIsMaskMenuOpen(false);
+    setContextMenu(null);
+  };
+
+  const handleApplyMask = async (layerId) => {
+    await viewportRef?.current?.adapter?.applyLayerMask(layerId);
+    setIsMaskMenuOpen(false);
+    setContextMenu(null);
+  };
+
+  const handleDeleteMask = (layerId) => {
+    dispatch({ type: 'setLayerMask', layerId, mask: null });
+    if (editingMaskLayerId === layerId) {
+      store.getState().setEditingMaskLayerId(null);
+    }
+    setIsMaskMenuOpen(false);
+    setContextMenu(null);
+  };
+
+  const handleToggleClip = (layer, idxInReversedList) => {
+    if (!layer) return;
+    // Cannot clip the bottom-most layer (last in reversed top-first list)
+    if (idxInReversedList >= layers.length - 1) return;
+    dispatch({
+      type: 'setClipToBelow',
+      layerId: layer.id,
+      clipToBelow: !layer.clipToBelow,
+    });
+    setContextMenu(null);
+  };
+
+  const selectedLayer = layers.find((l) => l.id === selectedId) || null;
+  const selectedRevIdx = layers.findIndex((l) => l.id === selectedId);
+  const canClipSelected = Boolean(selectedLayer && selectedRevIdx !== -1 && selectedRevIdx < layers.length - 1);
+
   // ── Render ──────────────────────────────────────────────────
 
   return (
@@ -217,7 +307,9 @@ export function LayersPanel({ store, assetStore, onNewPaintLayer, onNewFillLayer
         <ul className="layers-panel__list" role="listbox" aria-label="Layer list">
           {layers.map((layer, idx) => {
             const isSelected = layer.id === selectedId;
+            const isEditingMask = isSelected && editingMaskLayerId === layer.id && Boolean(layer.mask);
             const isDragTarget = dragOverIdx === idx && dragIdx !== idx;
+            const maskThumbUrl = getMaskThumbnailUrl(layer);
 
             return (
               <li
@@ -227,18 +319,48 @@ export function LayersPanel({ store, assetStore, onNewPaintLayer, onNewFillLayer
                 className={
                   'layers-panel__item' +
                   (isSelected ? ' layers-panel__item--selected' : '') +
+                  (layer.clipToBelow ? ' layers-panel__item--clipped' : '') +
                   (isDragTarget ? ' layers-panel__item--dragover' : '') +
                   (dragIdx === idx ? ' layers-panel__item--dragging' : '')
                 }
-                onClick={() => select(layer.id)}
+                onClick={(e) => {
+                  if (e.altKey && idx < layers.length - 1) {
+                    e.stopPropagation();
+                    handleToggleClip(layer, idx);
+                    return;
+                  }
+                  select(layer.id);
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  select(layer.id);
+                  setContextMenu({ x: e.clientX, y: e.clientY, layerId: layer.id });
+                }}
                 draggable
                 onDragStart={(e) => handleDragStart(e, idx)}
                 onDragOver={(e) => handleDragOver(e, idx)}
                 onDrop={(e) => handleDrop(e, idx)}
                 onDragEnd={handleDragEnd}
               >
-                {/* Thumbnail */}
-                <div className="layers-panel__thumb">
+                {layer.clipToBelow && (
+                  <span className="layers-panel__clip-arrow" title="Clipped to layer below">
+                    ↳
+                  </span>
+                )}
+
+                {/* Layer Thumbnail */}
+                <div
+                  className={
+                    'layers-panel__thumb' +
+                    (isSelected && !isEditingMask ? ' layers-panel__thumb--active' : '')
+                  }
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    select(layer.id);
+                    store.getState().setEditingMaskLayerId(null);
+                  }}
+                  title="Click to edit layer pixels"
+                >
                   {layer.type === 'text' ? (
                     <div className="layers-panel__thumb-text" title="Text Layer">
                       T
@@ -284,6 +406,34 @@ export function LayersPanel({ store, assetStore, onNewPaintLayer, onNewFillLayer
                     <div className="layers-panel__thumb-empty" />
                   )}
                 </div>
+
+                {/* Mask Thumbnail (when layer has a mask) */}
+                {layer.mask && (
+                  <div
+                    className={
+                      'layers-panel__mask-thumb' +
+                      (isEditingMask ? ' layers-panel__thumb--active' : '') +
+                      (!layer.mask.enabled ? ' layers-panel__mask-thumb--disabled' : '')
+                    }
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (e.shiftKey) {
+                        handleToggleMaskEnabled(layer);
+                        return;
+                      }
+                      select(layer.id);
+                      store.getState().setEditingMaskLayerId(layer.id);
+                    }}
+                    title="Click to edit mask (Shift+click to enable/disable)"
+                  >
+                    {maskThumbUrl && <img src={maskThumbUrl} alt="Layer mask" draggable={false} />}
+                    {!layer.mask.enabled && (
+                      <span className="layers-panel__mask-disabled-x" aria-label="Mask disabled">
+                        ✕
+                      </span>
+                    )}
+                  </div>
+                )}
 
                 {/* Name (double-click to rename) */}
                 <div className="layers-panel__name">
@@ -420,7 +570,184 @@ export function LayersPanel({ store, assetStore, onNewPaintLayer, onNewFillLayer
         >
           ⊟ Flat
         </button>
+
+        {/* Add / Manage Mask */}
+        <div className="editor-toolbar__menu-wrapper" ref={maskMenuRef}>
+          <button
+            type="button"
+            className="editor-btn"
+            disabled={!selectedId}
+            onClick={() => setIsMaskMenuOpen((prev) => !prev)}
+            title="Layer mask options"
+          >
+            ◐ Mask ▾
+          </button>
+          {isMaskMenuOpen && selectedLayer && (
+            <div
+              className="editor-toolbar__shape-menu"
+              style={{ bottom: '100%', top: 'auto', marginBottom: '4px' }}
+              role="menu"
+            >
+              {!selectedLayer.mask ? (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="editor-toolbar__shape-item"
+                    onClick={() => handleAddMask(selectedLayer.id, 'reveal')}
+                  >
+                    <span>Reveal All</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="editor-toolbar__shape-item"
+                    onClick={() => handleAddMask(selectedLayer.id, 'hide')}
+                  >
+                    <span>Hide All</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="editor-toolbar__shape-item"
+                    disabled={!hasSelection}
+                    onClick={() => handleAddMask(selectedLayer.id, 'selection')}
+                  >
+                    <span>From Selection</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="editor-toolbar__shape-item"
+                    onClick={() => handleToggleMaskEnabled(selectedLayer)}
+                  >
+                    <span>{selectedLayer.mask.enabled ? 'Disable Mask' : 'Enable Mask'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="editor-toolbar__shape-item"
+                    onClick={() => handleInvertMask(selectedLayer.id)}
+                  >
+                    <span>Invert Mask</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="editor-toolbar__shape-item"
+                    onClick={() => handleApplyMask(selectedLayer.id)}
+                  >
+                    <span>Apply Mask</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="editor-toolbar__shape-item"
+                    onClick={() => handleDeleteMask(selectedLayer.id)}
+                  >
+                    <span>Delete Mask</span>
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Clip to layer below */}
+        <button
+          type="button"
+          className={`editor-btn ${selectedLayer?.clipToBelow ? 'editor-btn--active' : ''}`}
+          disabled={!canClipSelected}
+          onClick={() => handleToggleClip(selectedLayer, selectedRevIdx)}
+          title="Clip to layer below (or Alt+click layer)"
+        >
+          ↳ Clip
+        </button>
       </div>
+
+      {/* Right-click context menu */}
+      {contextMenu && (() => {
+        const ctxLayer = layers.find((l) => l.id === contextMenu.layerId);
+        const ctxIdx = layers.findIndex((l) => l.id === contextMenu.layerId);
+        if (!ctxLayer) return null;
+        return (
+          <div
+            className="layers-panel__context-menu"
+            style={{ left: contextMenu.x, top: contextMenu.y }}
+            onMouseDown={(e) => e.stopPropagation()}
+            role="menu"
+          >
+            {!ctxLayer.mask ? (
+              <>
+                <button
+                  type="button"
+                  className="layers-panel__context-item"
+                  onClick={() => handleAddMask(ctxLayer.id, 'reveal')}
+                >
+                  Add Mask: Reveal All
+                </button>
+                <button
+                  type="button"
+                  className="layers-panel__context-item"
+                  onClick={() => handleAddMask(ctxLayer.id, 'hide')}
+                >
+                  Add Mask: Hide All
+                </button>
+                <button
+                  type="button"
+                  className="layers-panel__context-item"
+                  disabled={!hasSelection}
+                  onClick={() => handleAddMask(ctxLayer.id, 'selection')}
+                >
+                  Add Mask: From Selection
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="layers-panel__context-item"
+                  onClick={() => handleToggleMaskEnabled(ctxLayer)}
+                >
+                  {ctxLayer.mask.enabled ? 'Disable Mask' : 'Enable Mask'}
+                </button>
+                <button
+                  type="button"
+                  className="layers-panel__context-item"
+                  onClick={() => handleInvertMask(ctxLayer.id)}
+                >
+                  Invert Mask
+                </button>
+                <button
+                  type="button"
+                  className="layers-panel__context-item"
+                  onClick={() => handleApplyMask(ctxLayer.id)}
+                >
+                  Apply Mask (Bake)
+                </button>
+                <button
+                  type="button"
+                  className="layers-panel__context-item"
+                  onClick={() => handleDeleteMask(ctxLayer.id)}
+                >
+                  Delete Mask
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              className="layers-panel__context-item"
+              disabled={ctxIdx >= layers.length - 1}
+              onClick={() => handleToggleClip(ctxLayer, ctxIdx)}
+            >
+              {ctxLayer.clipToBelow ? 'Release Clipping Mask' : 'Clip to Layer Below'}
+            </button>
+          </div>
+        );
+      })()}
     </div>
   );
 }

@@ -222,6 +222,10 @@ export function createDefaultLayer(overrides = {}) {
       assetId: overrides.mask.assetId ?? null,
       enabled: overrides.mask.enabled ?? true,
       inverted: Boolean(overrides.mask.inverted),
+      ...(overrides.mask.x !== undefined ? { x: overrides.mask.x } : {}),
+      ...(overrides.mask.y !== undefined ? { y: overrides.mask.y } : {}),
+      ...(overrides.mask.scaleX !== undefined ? { scaleX: overrides.mask.scaleX } : {}),
+      ...(overrides.mask.scaleY !== undefined ? { scaleY: overrides.mask.scaleY } : {}),
     }
     : null;
   layer.clipToBelow = Boolean(overrides.clipToBelow);
@@ -285,6 +289,10 @@ export function migrate(doc) {
           assetId: rawLayer.mask.assetId ?? null,
           enabled: rawLayer.mask.enabled ?? true,
           inverted: Boolean(rawLayer.mask.inverted),
+          ...(rawLayer.mask.x !== undefined ? { x: rawLayer.mask.x } : {}),
+          ...(rawLayer.mask.y !== undefined ? { y: rawLayer.mask.y } : {}),
+          ...(rawLayer.mask.scaleX !== undefined ? { scaleX: rawLayer.mask.scaleX } : {}),
+          ...(rawLayer.mask.scaleY !== undefined ? { scaleY: rawLayer.mask.scaleY } : {}),
         }
         : null,
       clipToBelow: Boolean(rawLayer.clipToBelow),

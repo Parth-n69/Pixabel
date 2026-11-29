@@ -104,6 +104,8 @@ export function createEditorStore(initialDoc, optionsOrAssetStore = {}) {
 
       // ── View state (not in history, except selection which is undoable view state) ──
       selectedLayerId: initDoc?.layers?.[0]?.id ?? null,
+      editingMaskLayerId: null,
+      showMaskOverlay: false,
       comparingLayerId: null,
       isComparingSession: false,
       selection: null, // null | { width: number, height: number, mask: Uint8Array, bounds: { x, y, width, height } }
@@ -197,7 +199,23 @@ export function createEditorStore(initialDoc, optionsOrAssetStore = {}) {
 
       /** Set the currently selected layer (view state, not in history). */
       setSelectedLayerId(id) {
-        set({ selectedLayerId: id });
+        const cur = get().editingMaskLayerId;
+        set({
+          selectedLayerId: id,
+          editingMaskLayerId: cur === id ? cur : null,
+        });
+      },
+
+      /** Set which layer's mask is currently active for brush/eraser editing. */
+      setEditingMaskLayerId(id) {
+        set({ editingMaskLayerId: id });
+      },
+
+      /** Toggle red rubylith mask overlay (Backslash \). */
+      toggleMaskOverlay(val) {
+        set((s) => ({
+          showMaskOverlay: val !== undefined ? Boolean(val) : !s.showMaskOverlay,
+        }));
       },
 
       /**
@@ -436,6 +454,44 @@ export function commitPixelEdit(store, assetStore, layerId, blob, options = {}) 
     type: 'setLayerAsset',
     layerId,
     assetId,
+    byteSize,
+  });
+
+  return { assetId, objectUrl };
+}
+
+/**
+ * Commit a mask pixel edit: commits a NEW asset in AssetStore and dispatches
+ * setLayerMask as ONE history step (following the pixel history rule).
+ */
+export function commitMaskEdit(store, assetStore, layerId, blob, options = {}) {
+  const layer = store.getState().document.layers.find((l) => l.id === layerId);
+  if (!layer) return null;
+
+  const assetId =
+    options.assetId ||
+    `asset-mask-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+  const objectUrl = assetStore.add(assetId, blob, options);
+  const byteSize = options.byteSize || blob?.size || 0;
+
+  const baseMask = layer.mask || {
+    enabled: true,
+    inverted: false,
+    x: 0,
+    y: 0,
+    scaleX: 1,
+    scaleY: 1,
+  };
+
+  store.getState().dispatch({
+    type: 'setLayerMask',
+    layerId,
+    mask: {
+      ...baseMask,
+      ...(options.maskProps || {}),
+      assetId,
+    },
     byteSize,
   });
 

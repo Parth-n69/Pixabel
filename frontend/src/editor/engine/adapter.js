@@ -10,12 +10,19 @@ import { createDefaultLayer } from '../document/schema.js';
 import { loadFont, loadDocumentFonts } from './fonts.js';
 import { createFabricShape, getShapeGeometryKey } from './shapes.js';
 import { PaintEngine } from './paintEngine.js';
-import { commitPixelEdit } from '../document/store.js';
+import { commitPixelEdit, commitMaskEdit } from '../document/store.js';
 import { createFabricGradient, isGradient } from './gradients.js';
 import { floodFill } from './floodFill.js';
 import { addRecentColor } from './colorManager.js';
 import { compileAdjustmentsLuts } from './lutEngine.js';
 import { CurvesLevelsLutFilter } from './lutFilter.js';
+import {
+  createMaskCanvas,
+  invertMaskCanvas,
+  buildAlphaMaskCanvas,
+  buildRedOverlayCanvas,
+  canvasToPngBlob,
+} from './maskEngine.js';
 import {
   rasterizeRectMask,
   rasterizeEllipseMask,
@@ -51,8 +58,11 @@ export class FabricAdapter {
     this._previewShape = null;
     this._paintEngine = new PaintEngine();
     this._paintWorkingCanvases = new Map(); // layerId -> HTMLCanvasElement
+    this._maskWorkingCanvases = new Map(); // layerId -> { canvas: HTMLCanvasElement, assetId: string }
     this._isPainting = false;
+    this._isPaintingMask = false;
     this._currentPaintLayer = null;
+    this._currentMaskLayer = null;
     this._preStrokeCanvas = null;
     this._preStrokeData = null;
     this._bucketSettings = { tolerance: 32, contiguous: true };
@@ -110,13 +120,18 @@ export class FabricAdapter {
       }
 
       if (
-        (state.document !== prevState.document || state.comparingLayerId !== prevState.comparingLayerId) &&
+        (state.document !== prevState.document ||
+          state.comparingLayerId !== prevState.comparingLayerId ||
+          state.showMaskOverlay !== prevState.showMaskOverlay) &&
         !this._isUserTransforming
       ) {
         this._syncLayers(state.document, state.comparingLayerId);
       }
       if (state.selectedLayerId !== prevState.selectedLayerId) {
         this._syncSelection(state.selectedLayerId);
+        if (state.showMaskOverlay) {
+          this._syncLayers(state.document, state.comparingLayerId);
+        }
       }
     });
   }
@@ -281,6 +296,17 @@ export class FabricAdapter {
         return;
       }
 
+      if (this._isPaintingMask && this._currentMaskLayer) {
+        const p = e.scenePoint || this._canvas.getScenePoint(e.e);
+        const mask = this._currentMaskLayer.mask || {};
+        const mx = Math.round((p.x - (mask.x || 0)) / (mask.scaleX || 1));
+        const my = Math.round((p.y - (mask.y || 0)) / (mask.scaleY || 1));
+        const pressure = e.e?.pressure ?? 1;
+        this._paintEngine.strokeTo({ x: mx, y: my, pressure });
+        this._canvas.requestRenderAll();
+        return;
+      }
+
       if (this._isPainting && this._currentPaintLayer) {
         const p = e.scenePoint || this._canvas.getScenePoint(e.e);
         const lx = Math.round((p.x - this._currentPaintLayer.x) / (this._currentPaintLayer.scaleX || 1));
@@ -405,6 +431,11 @@ export class FabricAdapter {
 
         const nextSel = applySelectionOp(currentSel, newMask, this._selectionMode, doc.width, doc.height);
         this._store.getState().setSelection(nextSel);
+        return;
+      }
+
+      if (this._isPaintingMask && this._currentMaskLayer) {
+        this._finishMaskStroke();
         return;
       }
 
@@ -705,9 +736,25 @@ export class FabricAdapter {
       }
 
       if (this._activeTool === 'brush' || this._activeTool === 'eraser') {
-        const selId = this._store.getState().selectedLayerId;
-        const doc = this._store.getState().document;
+        const state = this._store.getState();
+        const selId = state.selectedLayerId;
+        const doc = state.document;
         const selLayer = doc.layers.find((l) => l.id === selId);
+
+        // Editing layer mask with brush or eraser (works on any layer type!)
+        if (
+          selLayer &&
+          selLayer.mask &&
+          state.editingMaskLayerId === selLayer.id
+        ) {
+          if (selLayer.locked) return;
+          const p = e.scenePoint || this._canvas.getScenePoint(e.e);
+          const mx = Math.round((p.x - (selLayer.mask.x || 0)) / (selLayer.mask.scaleX || 1));
+          const my = Math.round((p.y - (selLayer.mask.y || 0)) / (selLayer.mask.scaleY || 1));
+          const pressure = e.e?.pressure ?? (e.e?.pointerType === 'mouse' ? 1 : 0.5);
+          this._startMaskStroke(selLayer, mx, my, pressure);
+          return;
+        }
 
         if (!selLayer || selLayer.type !== 'paint') {
           if (typeof window !== 'undefined') {
@@ -939,6 +986,246 @@ export class FabricAdapter {
         }
       }, 'image/png');
     }
+  }
+
+  // ── Mask working canvas & painting ───────────────────────
+
+  _ensureMaskCanvas(layer) {
+    if (!layer?.mask?.assetId) return null;
+    const doc = this._store.getState().document;
+    const cached = this._maskWorkingCanvases.get(layer.id);
+    if (cached && cached.assetId === layer.mask.assetId) {
+      return cached.canvas;
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, doc.width);
+    canvas.height = Math.max(1, doc.height);
+    const entry = { canvas, assetId: layer.mask.assetId, loaded: false };
+    this._maskWorkingCanvases.set(layer.id, entry);
+
+    const url = this._assetStore.getUrl(layer.mask.assetId);
+    if (url) {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        if (this._maskWorkingCanvases.get(layer.id) !== entry) return;
+        canvas.width = Math.max(1, img.naturalWidth || img.width || doc.width);
+        canvas.height = Math.max(1, img.naturalHeight || img.height || doc.height);
+        const ctx = canvas.getContext('2d');
+        ctx?.clearRect(0, 0, canvas.width, canvas.height);
+        ctx?.drawImage(img, 0, 0);
+        entry.loaded = true;
+        this._canvas.requestRenderAll();
+      };
+      img.src = url;
+    }
+    return canvas;
+  }
+
+  _startMaskStroke(layer, mx, my, pressure) {
+    const maskCanvas = this._ensureMaskCanvas(layer);
+    if (!maskCanvas) return;
+
+    this._isPaintingMask = true;
+    this._currentMaskLayer = layer;
+    this._paintEngine.startStroke(
+      maskCanvas,
+      { x: mx, y: my, pressure },
+      { tool: this._activeTool }
+    );
+    this._canvas.requestRenderAll();
+  }
+
+  _finishMaskStroke() {
+    if (!this._isPaintingMask || !this._currentMaskLayer) return;
+    const layer = this._currentMaskLayer;
+    const { points } = this._paintEngine.endStroke();
+    this._isPaintingMask = false;
+    this._currentMaskLayer = null;
+
+    const cached = this._maskWorkingCanvases.get(layer.id);
+    if (!points || !points.length || !cached?.canvas) return;
+
+    canvasToPngBlob(cached.canvas).then((blob) => {
+      if (!blob) return;
+      const res = commitMaskEdit(this._store, this._assetStore, layer.id, blob);
+      if (res?.assetId) {
+        cached.assetId = res.assetId;
+      }
+    });
+  }
+
+  _renderObjectToOffscreen(obj, layer, docWidth, docHeight) {
+    const off = document.createElement('canvas');
+    off.width = Math.max(1, docWidth);
+    off.height = Math.max(1, docHeight);
+    const offCtx = off.getContext('2d');
+    if (!offCtx) return off;
+
+    const origRender = obj._origRender || obj.render.bind(obj);
+    const prevOpacity = obj.opacity;
+    const prevComp = obj.globalCompositeOperation;
+    const prevVisible = obj.visible;
+
+    obj.opacity = 1;
+    obj.globalCompositeOperation = 'source-over';
+    obj.visible = true;
+    origRender.call(obj, offCtx);
+
+    obj.opacity = prevOpacity;
+    obj.globalCompositeOperation = prevComp;
+    obj.visible = prevVisible;
+
+    if (layer?.mask?.enabled && layer.mask.assetId) {
+      const maskCanvas = this._ensureMaskCanvas(layer);
+      if (maskCanvas) {
+        const alphaCanvas = buildAlphaMaskCanvas(maskCanvas, layer.mask, off.width, off.height);
+        offCtx.save();
+        offCtx.globalCompositeOperation = 'destination-in';
+        offCtx.drawImage(alphaCanvas, 0, 0);
+        offCtx.restore();
+      }
+    }
+
+    return off;
+  }
+
+  _renderMaskedObject(obj, layer, ctx) {
+    if (!layer.visible) return;
+    const doc = this._store.getState().document;
+    const w = Math.max(1, doc.width);
+    const h = Math.max(1, doc.height);
+
+    const off = this._renderObjectToOffscreen(obj, layer, w, h);
+    const offCtx = off.getContext('2d');
+
+    if (offCtx && obj._clipBaseObj && obj._clipBaseLayer) {
+      const clipBaseCanvas = this._renderObjectToOffscreen(
+        obj._clipBaseObj,
+        obj._clipBaseLayer,
+        w,
+        h
+      );
+      offCtx.save();
+      offCtx.globalCompositeOperation = 'destination-in';
+      offCtx.drawImage(clipBaseCanvas, 0, 0);
+      offCtx.restore();
+    }
+
+    ctx.save();
+    ctx.globalAlpha = layer.opacity ?? 1;
+    ctx.globalCompositeOperation =
+      layer.blendMode === 'normal' || !layer.blendMode ? 'source-over' : layer.blendMode;
+    ctx.drawImage(off, 0, 0);
+    ctx.restore();
+
+    if (obj._showRedOverlay && layer.mask?.assetId) {
+      const maskCanvas = this._ensureMaskCanvas(layer);
+      if (maskCanvas) {
+        const redCanvas = buildRedOverlayCanvas(maskCanvas, layer.mask, w, h);
+        ctx.save();
+        ctx.drawImage(redCanvas, 0, 0);
+        ctx.restore();
+      }
+    }
+  }
+
+  // ── Mask commands (Add, Invert, Apply) ───────────────────
+
+  async addLayerMask(layerId, mode = 'reveal') {
+    const state = this._store.getState();
+    const doc = state.document;
+    const layer = doc.layers.find((l) => l.id === layerId);
+    if (!layer) return false;
+
+    const maskCanvas = createMaskCanvas(doc.width, doc.height, mode, state.selection);
+    const blob = await canvasToPngBlob(maskCanvas);
+    if (!blob) return false;
+
+    const assetId = `asset-mask-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    this._assetStore.add(assetId, blob);
+    this._maskWorkingCanvases.set(layerId, { canvas: maskCanvas, assetId, loaded: true });
+
+    state.dispatch({
+      type: 'setLayerMask',
+      layerId,
+      mask: {
+        assetId,
+        enabled: true,
+        inverted: false,
+        x: 0,
+        y: 0,
+        scaleX: 1,
+        scaleY: 1,
+      },
+      byteSize: blob.size,
+    });
+    state.setSelectedLayerId(layerId);
+    state.setEditingMaskLayerId(layerId);
+    return true;
+  }
+
+  async invertLayerMask(layerId) {
+    const state = this._store.getState();
+    const layer = state.document.layers.find((l) => l.id === layerId);
+    if (!layer || !layer.mask?.assetId) return false;
+
+    const maskCanvas = this._ensureMaskCanvas(layer);
+    if (!maskCanvas) return false;
+
+    invertMaskCanvas(maskCanvas);
+    const blob = await canvasToPngBlob(maskCanvas);
+    if (!blob) return false;
+
+    const res = commitMaskEdit(this._store, this._assetStore, layerId, blob);
+    if (res?.assetId) {
+      this._maskWorkingCanvases.set(layerId, {
+        canvas: maskCanvas,
+        assetId: res.assetId,
+        loaded: true,
+      });
+    }
+    this._canvas.requestRenderAll();
+    return true;
+  }
+
+  async applyLayerMask(layerId) {
+    const state = this._store.getState();
+    const doc = state.document;
+    const layer = doc.layers.find((l) => l.id === layerId);
+    const obj = this._objectMap.get(layerId);
+    if (!layer || !layer.mask?.assetId || !obj) return false;
+
+    const bakedCanvas = this._renderObjectToOffscreen(obj, layer, doc.width, doc.height);
+    const blob = await canvasToPngBlob(bakedCanvas);
+    if (!blob) return false;
+
+    const assetId = `asset-baked-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    this._assetStore.add(assetId, blob);
+    this._maskWorkingCanvases.delete(layerId);
+
+    // Clear old Fabric object so _syncLayers rebuilds clean image/paint object
+    this._canvas.remove(obj);
+    this._objectMap.delete(layerId);
+
+    state.dispatch({
+      type: 'applyLayerMask',
+      layerId,
+      assetId,
+      x: 0,
+      y: 0,
+      width: doc.width,
+      height: doc.height,
+      scaleX: 1,
+      scaleY: 1,
+      rotation: 0,
+      flipX: false,
+      flipY: false,
+      byteSize: blob.size,
+    });
+    state.setEditingMaskLayerId(null);
+    return true;
   }
 
   // ── Layer loading ─────────────────────────────────────────
@@ -1335,6 +1622,49 @@ export class FabricAdapter {
       const objs = this._canvas.getObjects();
       if (objs[targetIndex] !== obj) {
         this._canvas.moveObjectTo(obj, targetIndex);
+      }
+    }
+
+    // Wire mask & clipping-mask compositing identically to exportEngine
+    const curState = this._store.getState();
+    const showMaskOverlay = Boolean(curState.showMaskOverlay);
+    const selectedId = curState.selectedLayerId;
+    let currentClipBaseObj = null;
+    let currentClipBaseLayer = null;
+
+    for (let i = 0; i < doc.layers.length; i++) {
+      const layer = doc.layers[i];
+      if (!layer.visible) continue;
+      const obj = this._objectMap.get(layer.id);
+      if (!obj) continue;
+
+      if (!obj._origRender) {
+        obj._origRender = obj.render;
+      }
+
+      const hasActiveMask = Boolean(layer.mask && layer.mask.enabled && layer.mask.assetId);
+      const isClipped = Boolean(layer.clipToBelow && currentClipBaseObj);
+      const showRedOverlay = Boolean(
+        showMaskOverlay && layer.id === selectedId && layer.mask?.assetId
+      );
+
+      if (hasActiveMask || showRedOverlay) {
+        this._ensureMaskCanvas(layer);
+      }
+
+      obj._clipBaseObj = isClipped ? currentClipBaseObj : null;
+      obj._clipBaseLayer = isClipped ? currentClipBaseLayer : null;
+      obj._showRedOverlay = showRedOverlay;
+
+      if (hasActiveMask || isClipped || showRedOverlay) {
+        obj.render = (ctx) => this._renderMaskedObject(obj, layer, ctx);
+      } else {
+        obj.render = obj._origRender;
+      }
+
+      if (!layer.clipToBelow) {
+        currentClipBaseObj = obj;
+        currentClipBaseLayer = layer;
       }
     }
 
