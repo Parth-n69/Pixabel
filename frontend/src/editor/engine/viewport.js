@@ -37,6 +37,7 @@ export class ViewportController {
     this._pendingPanDy = 0;
     this._rafPanId = null;
     this._rafNotifyId = null;
+    this._zoomStart = null;
 
     this._setupWheel();
     this._setupPan();
@@ -62,15 +63,23 @@ export class ViewportController {
     this._tool =
       tool === 'hand'
         ? 'hand'
+        : tool === 'zoom'
+        ? 'zoom'
         : tool === 'text'
         ? 'text'
         : tool === 'shape'
         ? 'shape'
-        : isSelectTool || tool === 'brush' || tool === 'eraser' || tool === 'bucket' || tool === 'eyedropper'
+        : isSelectTool ||
+          tool === 'brush' ||
+          tool === 'eraser' ||
+          tool === 'bucket' ||
+          tool === 'gradient' ||
+          tool === 'eyedropper'
         ? tool
         : 'move';
-    if (this._tool === 'hand' || isSelectTool) {
-      const cursor = this._tool === 'hand' ? 'grab' : 'crosshair';
+    if (this._tool === 'hand' || this._tool === 'zoom' || isSelectTool) {
+      const cursor =
+        this._tool === 'hand' ? 'grab' : this._tool === 'zoom' ? 'zoom-in' : 'crosshair';
       this._canvas.defaultCursor = cursor;
       this._canvas.hoverCursor = cursor;
       this._canvas.setCursor(cursor);
@@ -104,6 +113,7 @@ export class ViewportController {
       this._tool === 'brush' ||
       this._tool === 'eraser' ||
       this._tool === 'bucket' ||
+      this._tool === 'gradient' ||
       this._tool === 'eyedropper'
     ) {
       this._canvas.defaultCursor = 'crosshair';
@@ -224,10 +234,26 @@ export class ViewportController {
         this._canvas.selection = false;
         this._canvas.setCursor('grabbing');
         e.preventDefault();
+        return;
+      }
+
+      if (this._tool === 'zoom' && e.button === 0) {
+        const sp = opt.scenePoint || this._canvas.getScenePoint(e);
+        this._zoomStart = {
+          clientX: e.clientX,
+          clientY: e.clientY,
+          offsetX: e.offsetX,
+          offsetY: e.offsetY,
+          sceneX: sp.x,
+          sceneY: sp.y,
+        };
       }
     });
 
     this._canvas.on('mouse:move', (opt) => {
+      if (this._tool === 'zoom' && !this._spaceHeld && !this._panning) {
+        this._canvas.setCursor(opt.e?.altKey ? 'zoom-out' : 'zoom-in');
+      }
       if (!this._panning) return;
       const e = opt.e;
       const dx = e.clientX - this._lastPanX;
@@ -253,15 +279,51 @@ export class ViewportController {
       }
     });
 
-    this._canvas.on('mouse:up', () => {
+    this._canvas.on('mouse:up', (opt) => {
+      if (this._zoomStart && this._tool === 'zoom') {
+        const e = opt.e;
+        const start = this._zoomStart;
+        this._zoomStart = null;
+        const dist = Math.hypot(e.clientX - start.clientX, e.clientY - start.clientY);
+        if (dist >= 12) {
+          const sp = opt.scenePoint || this._canvas.getScenePoint(e);
+          const boxW = Math.max(10, Math.abs(sp.x - start.sceneX));
+          const boxH = Math.max(10, Math.abs(sp.y - start.sceneY));
+          const minX = Math.min(start.sceneX, sp.x);
+          const minY = Math.min(start.sceneY, sp.y);
+          const cw = this._canvas.width;
+          const ch = this._canvas.height;
+          if (cw && ch) {
+            this._zoom = clamp(Math.min(cw / boxW, ch / boxH) * 0.9, MIN_ZOOM, MAX_ZOOM);
+            this._canvas.setViewportTransform([
+              this._zoom, 0, 0, this._zoom,
+              (cw - boxW * this._zoom) / 2 - minX * this._zoom,
+              (ch - boxH * this._zoom) / 2 - minY * this._zoom,
+            ]);
+            this._canvas.requestRenderAll();
+            this._notify();
+          }
+        } else {
+          const nextZoom = e.altKey ? this._zoom / STEP_FACTOR : this._zoom * STEP_FACTOR;
+          this.zoomTo(nextZoom, { x: start.offsetX, y: start.offsetY });
+        }
+        return;
+      }
+
       if (this._panning) {
         this._panning = false;
         this._canvas.setCursor(
           this._spaceHeld || this._tool === 'hand'
             ? 'grab'
+            : this._tool === 'zoom'
+            ? (opt.e?.altKey ? 'zoom-out' : 'zoom-in')
             : this._tool === 'text'
             ? 'text'
-            : this._tool === 'shape' || this._tool === 'brush' || this._tool === 'eraser'
+            : this._tool === 'shape' ||
+              this._tool === 'brush' ||
+              this._tool === 'eraser' ||
+              this._tool === 'bucket' ||
+              this._tool === 'gradient'
             ? 'crosshair'
             : 'default'
         );

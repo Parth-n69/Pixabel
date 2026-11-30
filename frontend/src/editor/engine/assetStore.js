@@ -35,15 +35,22 @@ export function extractAssetIdsFromPatches(patches = []) {
 }
 
 /**
- * Extract all asset IDs referenced by a document, history stacks, or initial session baseline.
+ * Extract all asset IDs referenced by a document, history stacks, snapshots, or initial session baseline.
  *
  * @param {object} doc
  * @param {Array<object>} [undoStack=[]]
  * @param {Array<object>} [redoStack=[]]
  * @param {object|null} [initialSessionDoc=null]
+ * @param {Array<object>} [snapshots=[]]
  * @returns {Set<string>}
  */
-export function getReferencedAssetIds(doc, undoStack = [], redoStack = [], initialSessionDoc = null) {
+export function getReferencedAssetIds(
+  doc,
+  undoStack = [],
+  redoStack = [],
+  initialSessionDoc = null,
+  snapshots = [],
+) {
   const referenced = new Set();
 
   function scanDoc(d) {
@@ -56,6 +63,11 @@ export function getReferencedAssetIds(doc, undoStack = [], redoStack = [], initi
 
   scanDoc(doc);
   scanDoc(initialSessionDoc);
+  if (Array.isArray(snapshots)) {
+    for (const snap of snapshots) {
+      if (snap?.document) scanDoc(snap.document);
+    }
+  }
 
   function scanStack(stack) {
     if (!Array.isArray(stack)) return;
@@ -374,6 +386,7 @@ export class AssetStore {
           state._undoStack,
           state._redoStack,
           state.initialSessionDoc,
+          state.snapshots,
         );
       } else if (referencedIdsOrStore.document) {
         // Store state object
@@ -382,6 +395,7 @@ export class AssetStore {
           referencedIdsOrStore._undoStack,
           referencedIdsOrStore._redoStack,
           referencedIdsOrStore.initialSessionDoc,
+          referencedIdsOrStore.snapshots,
         );
       } else if (Array.isArray(referencedIdsOrStore.layers)) {
         // Plain document object

@@ -6,7 +6,8 @@
  * single source of truth.
  */
 import { Canvas, FabricImage, IText, Rect, Pattern, Shadow, filters } from 'fabric';
-import { createDefaultLayer, isLayerEffectivelyVisible } from '../document/schema.js';
+import { createDefaultLayer, getDescendantIds, isLayerEffectivelyVisible } from '../document/schema.js';
+import { computeSnapAdjustment } from './snapEngine.js';
 import { loadFont, loadDocumentFonts } from './fonts.js';
 import { createFabricShape, getShapeGeometryKey } from './shapes.js';
 import { PaintEngine } from './paintEngine.js';
@@ -56,6 +57,9 @@ export class FabricAdapter {
     this._isDrawingShape = false;
     this._shapeStartPoint = null;
     this._previewShape = null;
+    this._isDrawingGradient = false;
+    this._gradientStartPoint = null;
+    this._gradientLayer = null;
     this._paintEngine = new PaintEngine();
     this._paintWorkingCanvases = new Map(); // layerId -> HTMLCanvasElement
     this._maskWorkingCanvases = new Map(); // layerId -> { canvas: HTMLCanvasElement, assetId: string }
@@ -195,8 +199,56 @@ export class FabricAdapter {
   // ── Event wiring ──────────────────────────────────────────
 
   _setupEvents() {
-    // Start of a user transform gesture
-    this._canvas.on('object:moving', () => this._ensureGesture());
+    // Start of a user transform gesture + smart snap guides
+    this._canvas.on('object:moving', (e) => {
+      this._ensureGesture('Move layer');
+      const obj = e.target;
+      const layerId = obj?._layerId;
+      if (!layerId) return;
+
+      const state = this._store.getState();
+      const doc = state.document;
+      const movingLayer = doc.layers.find((l) => l.id === layerId);
+      const excludeIds = new Set([layerId]);
+      if (movingLayer?.type === 'group') {
+        for (const d of getDescendantIds(doc.layers, layerId)) {
+          excludeIds.add(d);
+        }
+      }
+
+      const otherBounds = [];
+      for (const l of doc.layers) {
+        if (excludeIds.has(l.id)) continue;
+        if (!isLayerEffectivelyVisible(doc.layers, l)) continue;
+        if (l.type === 'group' && l.parentId) continue;
+        const otherObj = this._objectMap.get(l.id);
+        if (otherObj && typeof otherObj.getBoundingRect === 'function') {
+          otherBounds.push(otherObj.getBoundingRect());
+        }
+      }
+
+      const movingBounds = obj.getBoundingRect();
+      const zoom = this._canvas.getZoom() || 1;
+      const snap = computeSnapAdjustment({
+        movingBounds,
+        docWidth: doc.width,
+        docHeight: doc.height,
+        otherBounds,
+        threshold: 8 / zoom,
+        enabled: state.snapEnabled !== false,
+        altKey: Boolean(e.e?.altKey),
+        gridSettings: state.gridSettings,
+      });
+
+      if (snap.dx !== 0 || snap.dy !== 0) {
+        obj.set({
+          left: (obj.left || 0) + snap.dx,
+          top: (obj.top || 0) + snap.dy,
+        });
+        obj.setCoords();
+      }
+      this._emitSnapGuides(snap.guides);
+    });
     this._canvas.on('object:scaling', (e) => {
       this._ensureGesture();
       const obj = e.target;
@@ -248,13 +300,23 @@ export class FabricAdapter {
           rotation,
         });
 
+        this._emitSnapGuides([]);
         this._isUserTransforming = false;
         this._store.getState().endGesture();
       });
     });
 
-    // Drawing shapes live preview & drag, selection preview/move, or painting stroke
+    // Drawing shapes live preview & drag, selection preview/move, gradient drag, or painting stroke
     this._canvas.on('mouse:move', (e) => {
+      if (this._isDrawingGradient && this._gradientStartPoint) {
+        const p = e.scenePoint || this._canvas.getScenePoint(e.e);
+        this._emitGradientPreview({
+          start: this._gradientStartPoint,
+          end: { x: p.x, y: p.y },
+          color: this._paintEngine.brush.color || '#d4af37',
+        });
+        return;
+      }
       if (this._isMovingSelection && this._moveSelectionInitial && this._moveSelectionStartPoint) {
         const p = e.scenePoint || this._canvas.getScenePoint(e.e);
         const dx = p.x - this._moveSelectionStartPoint.x;
@@ -383,6 +445,20 @@ export class FabricAdapter {
 
     // Safety: if mouse up without object:modified, close gesture or finish painting/drawing/selecting
     this._canvas.on('mouse:up', (e) => {
+      this._emitSnapGuides([]);
+
+      if (this._isDrawingGradient && this._gradientStartPoint && this._gradientLayer) {
+        this._isDrawingGradient = false;
+        this._emitGradientPreview(null);
+        const start = this._gradientStartPoint;
+        const layer = this._gradientLayer;
+        this._gradientStartPoint = null;
+        this._gradientLayer = null;
+        const p = e.scenePoint || (e.e ? this._canvas.getScenePoint(e.e) : null) || start;
+        this._finishGradientFill(layer, start, { x: p.x, y: p.y });
+        return;
+      }
+
       if (this._isMovingSelection) {
         this._isMovingSelection = false;
         const finalSel = this._store.getState().selection;
@@ -434,8 +510,14 @@ export class FabricAdapter {
           return;
         }
 
+        const selLabel =
+          this._activeTool === 'select-lasso'
+            ? 'Lasso selection'
+            : this._activeTool === 'select-ellipse'
+            ? 'Ellipse marquee'
+            : 'Rectangle marquee';
         const nextSel = applySelectionOp(currentSel, newMask, this._selectionMode, doc.width, doc.height);
-        this._store.getState().setSelection(nextSel);
+        this._store.getState().setSelection(nextSel, selLabel);
         return;
       }
 
@@ -669,6 +751,36 @@ export class FabricAdapter {
         }
       }
 
+      // 2b. Gradient Tool (G toggle)
+      if (this._activeTool === 'gradient') {
+        const selId = this._store.getState().selectedLayerId;
+        const doc = this._store.getState().document;
+        const selLayer = doc.layers.find((l) => l.id === selId);
+
+        if (!selLayer || selLayer.type !== 'paint') {
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new CustomEvent('pixabel:offer-paint-layer', {
+                detail: { selectedLayer: selLayer || null },
+              })
+            );
+          }
+          return;
+        }
+        if (selLayer.locked) return;
+
+        const p = e.scenePoint || this._canvas.getScenePoint(e.e);
+        this._isDrawingGradient = true;
+        this._gradientStartPoint = { x: p.x, y: p.y };
+        this._gradientLayer = selLayer;
+        this._emitGradientPreview({
+          start: this._gradientStartPoint,
+          end: this._gradientStartPoint,
+          color: this._paintEngine.brush.color || '#d4af37',
+        });
+        return;
+      }
+
       // 2. Paint Bucket (G)
       if (this._activeTool === 'bucket') {
         const selId = this._store.getState().selectedLayerId;
@@ -731,7 +843,9 @@ export class FabricAdapter {
         if (typeof canvas.toBlob === 'function') {
           canvas.toBlob((blob) => {
             if (!blob) return;
-            const { assetId } = commitPixelEdit(this._store, this._assetStore, selLayer.id, blob);
+            const { assetId } = commitPixelEdit(this._store, this._assetStore, selLayer.id, blob, {
+              label: 'Bucket fill',
+            });
             if (obj) {
               obj._currentAssetId = assetId;
             }
@@ -879,10 +993,92 @@ export class FabricAdapter {
     window.addEventListener('keydown', this._handleWindowKeyDown, true);
   }
 
-  _ensureGesture() {
+  _ensureGesture(label = null) {
     if (!this._isUserTransforming) {
       this._isUserTransforming = true;
-      this._store.getState().beginGesture();
+      this._store.getState().beginGesture(label);
+    }
+  }
+
+  _emitSnapGuides(guides) {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('pixabel:snap-guides', { detail: guides || [] }));
+    }
+  }
+
+  _emitGradientPreview(preview) {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('pixabel:gradient-preview', { detail: preview }));
+    }
+  }
+
+  _finishGradientFill(layer, start, end) {
+    const doc = this._store.getState().document;
+    let canvas = this._paintWorkingCanvases.get(layer.id);
+    if (!canvas) {
+      canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, layer.width || doc.width);
+      canvas.height = Math.max(1, layer.height || doc.height);
+      this._paintWorkingCanvases.set(layer.id, canvas);
+    }
+
+    const sx = (start.x - (layer.x || 0)) / (layer.scaleX || 1);
+    const sy = (start.y - (layer.y || 0)) / (layer.scaleY || 1);
+    let ex = (end.x - (layer.x || 0)) / (layer.scaleX || 1);
+    let ey = (end.y - (layer.y || 0)) / (layer.scaleY || 1);
+    if (Math.hypot(ex - sx, ey - sy) < 4) {
+      ex = canvas.width;
+      ey = canvas.height;
+    }
+
+    const pre = document.createElement('canvas');
+    pre.width = canvas.width;
+    pre.height = canvas.height;
+    const preCtx = pre.getContext('2d');
+    preCtx?.drawImage(canvas, 0, 0);
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const baseColor = this._paintEngine.brush.color || '#d4af37';
+    const grad = ctx.createLinearGradient(sx, sy, ex, ey);
+    grad.addColorStop(0, baseColor);
+    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.save();
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.restore();
+
+    const sel = this._store.getState().selection;
+    if (sel && sel.mask) {
+      const preImg = preCtx.getImageData(0, 0, canvas.width, canvas.height);
+      const curImg = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      blendMaskedPixels(
+        preImg.data,
+        curImg.data,
+        canvas.width,
+        canvas.height,
+        sel,
+        layer.x || 0,
+        layer.y || 0,
+      );
+      ctx.putImageData(curImg, 0, 0);
+    }
+
+    const obj = this._objectMap.get(layer.id);
+    if (obj) {
+      obj.setElement(canvas);
+      this._canvas.requestRenderAll();
+    }
+
+    if (typeof canvas.toBlob === 'function') {
+      canvas.toBlob((blob) => {
+        if (!blob) return;
+        const { assetId } = commitPixelEdit(this._store, this._assetStore, layer.id, blob, {
+          label: 'Gradient fill',
+        });
+        if (obj) obj._currentAssetId = assetId;
+      }, 'image/png');
     }
   }
 
@@ -969,6 +1165,7 @@ export class FabricAdapter {
     if (!this._isPainting || !this._currentPaintLayer) return;
 
     const layer = this._currentPaintLayer;
+    const strokeTool = this._activeTool;
     const { points, dirtyRect } = this._paintEngine.endStroke();
     this._isPainting = false;
     const layerId = layer.id;
@@ -984,7 +1181,9 @@ export class FabricAdapter {
     if (typeof canvas.toBlob === 'function') {
       canvas.toBlob(async (blob) => {
         if (!blob) return;
-        const { assetId } = commitPixelEdit(this._store, this._assetStore, layerId, blob);
+        const { assetId } = commitPixelEdit(this._store, this._assetStore, layerId, blob, {
+          label: strokeTool === 'eraser' ? 'Eraser stroke' : 'Brush stroke',
+        });
         const obj = this._objectMap.get(layerId);
         if (obj) {
           obj._currentAssetId = assetId;
@@ -1054,7 +1253,9 @@ export class FabricAdapter {
 
     canvasToPngBlob(cached.canvas).then((blob) => {
       if (!blob) return;
-      const res = commitMaskEdit(this._store, this._assetStore, layer.id, blob);
+      const res = commitMaskEdit(this._store, this._assetStore, layer.id, blob, {
+        label: 'Paint layer mask',
+      });
       if (res?.assetId) {
         cached.assetId = res.assetId;
       }
@@ -1507,6 +1708,8 @@ export class FabricAdapter {
       const isInteractive =
         !isComparingSession &&
         !layer.locked &&
+        this._activeTool !== 'zoom' &&
+        this._activeTool !== 'hand' &&
         !this._isSelectionTool(this._activeTool) &&
         (layer.type !== 'group' || selectedId === layer.id);
 
@@ -1793,12 +1996,17 @@ export class FabricAdapter {
     } else if (
       tool === 'shape' ||
       tool === 'bucket' ||
+      tool === 'gradient' ||
       tool === 'eyedropper' ||
       this._isSelectionTool(tool)
     ) {
       this._canvas.defaultCursor = 'crosshair';
       this._canvas.hoverCursor = 'crosshair';
       this._canvas.setCursor('crosshair');
+    } else if (tool === 'zoom') {
+      this._canvas.defaultCursor = 'zoom-in';
+      this._canvas.hoverCursor = 'zoom-in';
+      this._canvas.setCursor('zoom-in');
     } else if (tool === 'move') {
       this._canvas.defaultCursor = 'default';
       this._canvas.hoverCursor = 'move';
@@ -1835,7 +2043,7 @@ export class FabricAdapter {
     const currentSel = this._store.getState().selection;
     const newMask = rasterizePolygonMask(doc.width, doc.height, pts);
     const nextSel = applySelectionOp(currentSel, newMask, this._selectionMode, doc.width, doc.height);
-    this._store.getState().setSelection(nextSel);
+    this._store.getState().setSelection(nextSel, 'Polygonal lasso');
   }
 
   _maskPaintCanvasToSelection(canvas, layer, dirtyRect) {
@@ -1906,7 +2114,9 @@ export class FabricAdapter {
     if (typeof canvas.toBlob === 'function') {
       canvas.toBlob((blob) => {
         if (!blob) return;
-        const { assetId } = commitPixelEdit(this._store, this._assetStore, selLayer.id, blob);
+        const { assetId } = commitPixelEdit(this._store, this._assetStore, selLayer.id, blob, {
+          label: 'Fill selection',
+        });
         if (obj) obj._currentAssetId = assetId;
       }, 'image/png');
     }
@@ -1916,7 +2126,7 @@ export class FabricAdapter {
   /**
    * Clear (delete) the selected pixels on the active paint layer.
    */
-  clearSelection() {
+  clearSelection(label = 'Clear selection') {
     const state = this._store.getState();
     const selId = state.selectedLayerId;
     const doc = state.document;
@@ -1936,11 +2146,80 @@ export class FabricAdapter {
     if (typeof canvas.toBlob === 'function') {
       canvas.toBlob((blob) => {
         if (!blob) return;
-        const { assetId } = commitPixelEdit(this._store, this._assetStore, selLayer.id, blob);
+        const { assetId } = commitPixelEdit(this._store, this._assetStore, selLayer.id, blob, {
+          label,
+        });
         if (obj) obj._currentAssetId = assetId;
       }, 'image/png');
     }
     return true;
+  }
+
+  /**
+   * Extract the active selection pixels of the currently selected layer as a PNG Blob.
+   * Returns `{ blob, bounds, layerName }` or `null`.
+   */
+  async extractSelectionPixels() {
+    const state = this._store.getState();
+    const sel = state.selection;
+    const selId = state.selectedLayerId;
+    const doc = state.document;
+    const selLayer = doc.layers.find((l) => l.id === selId);
+    if (!selLayer || !sel || !sel.bounds) return null;
+
+    const { x: bx, y: by, width: bw, height: bh } = sel.bounds;
+    if (bw <= 0 || bh <= 0) return null;
+
+    const obj = this._objectMap.get(selLayer.id);
+    if (!obj) return null;
+
+    const off = document.createElement('canvas');
+    off.width = bw;
+    off.height = bh;
+    const ctx = off.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.save();
+    ctx.translate(-bx, -by);
+    const prevOpacity = obj.opacity;
+    const prevVisible = obj.visible;
+    obj.opacity = 1;
+    obj.visible = true;
+    obj.render(ctx);
+    obj.opacity = prevOpacity;
+    obj.visible = prevVisible;
+    ctx.restore();
+
+    const imgData = ctx.getImageData(0, 0, bw, bh);
+    const data = imgData.data;
+    for (let row = 0; row < bh; row++) {
+      const selRow = (by + row) * sel.width;
+      const dstRow = row * bw;
+      for (let col = 0; col < bw; col++) {
+        const m = sel.mask[selRow + (bx + col)];
+        const idx = (dstRow + col) * 4;
+        data[idx + 3] = Math.round((data[idx + 3] * m) / 255);
+      }
+    }
+    ctx.putImageData(imgData, 0, 0);
+
+    return new Promise((resolve) => {
+      if (typeof off.toBlob !== 'function') {
+        resolve(null);
+        return;
+      }
+      off.toBlob((blob) => {
+        if (!blob) {
+          resolve(null);
+          return;
+        }
+        resolve({
+          blob,
+          bounds: { x: bx, y: by, width: bw, height: bh },
+          layerName: selLayer.name || 'Layer',
+        });
+      }, 'image/png');
+    });
   }
 
   /**
@@ -2104,7 +2383,7 @@ export class FabricAdapter {
       );
       const currentSel = this._store.getState().selection;
       const nextSel = applySelectionOp(currentSel, mask, mode, doc.width, doc.height);
-      this._store.getState().setSelection(nextSel);
+      this._store.getState().setSelection(nextSel, 'Magic wand');
     } finally {
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('pixabel:wand-busy', { detail: false }));

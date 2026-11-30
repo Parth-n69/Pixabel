@@ -158,16 +158,16 @@ Pixabel is built exclusively on **Cloudflare Workers AI**:
 
 ### 3. Pixabel Multi-Layer Editor
 
-The Pixabel Editor is a full-featured, non-destructive, multi-layer creative image suite:
+The Pixabel Editor is a full-featured, non-destructive, multi-layer creative image & raster/vector suite:
 
-- **Layer Stack:** Unlimited image layers with z-index reordering, duplicate, delete, visibility toggles, layer locking, opacity sliders, and standard blend modes (Multiply, Screen, Overlay, etc.).
-- **Live Non-Destructive Adjustments:** Fabric.js adjustment filters recomputed dynamically from the pristine original asset (brightness, contrast, saturation, blur, grayscale, sepia, invert).
-- **Transforms & Alignment:** Freehand canvas transform handles, 90° clockwise/counter-clockwise rotation, horizontal/vertical flipping, Center on Canvas, and Fit to Canvas shortcuts.
-- **AI Restyle (SDXL Lightning):** Non-destructive image-to-image AI editing that preserves original pixels and outputs results onto a dedicated `"AI edit"` layer directly above the selection.
-- **Hold to Compare:** Real-time baseline comparison against the session start state or layer original.
-- **Floating Canvas Viewport:** Ultra-smooth pan/zoom (5% to 800%) with cursor zoom, pinch-to-zoom, space-drag panning, fit-to-artboard, and 100% reset.
-- **Export & Gallery:** Multi-format exporter (PNG, JPG with matte color, WebP), quality slider, 1x/2x scale, longest-side 4096px safety clamp, and direct "Save to Gallery".
-- **Session Autosave:** Automatic 2-second debounced IndexedDB draft persistence with "Restore Session" prompts on page refresh.
+- **Layer Types & Hierarchical Groups:** Image layers, vector Text layers (Google/local fonts, shadows, strokes), Vector Shapes & handcrafted Stickers, Paint layers (bitmap brush/eraser/bucket/gradient), Fill layers (solid & 2–5 stop linear/radial gradients), and nested Layer Groups (up to 3 levels, isolated blend modes, drag-and-drop reparenting, `Ctrl+G` / `Ctrl+Shift+G` / `Ctrl+E`).
+- **Paint, Bucket & Gradient Tools:** Pressure-aware smooth quadratic Brush (`B`) & Eraser (`E`) with `[`/`]` size and `Shift+[`/`]` hardness, Paint Bucket & Gradient Fill (`G`), Eyedropper (`I` / `Alt+Click`), shared Recent Colors palette, and dirty-rectangle rendering for 4096×4096 responsiveness.
+- **Selections & Magic Wand:** Rectangle/Ellipse Marquee (`M`), Freehand/Polygonal Lasso (`L`), Web Worker Magic Wand (`W`), Color Range, Grow/Shrink/Smooth/Feather Modify tools, Refine Edge overlay dialog, Layer via Copy (`Ctrl+J`), and zoom-crisp marching ants (`prefers-reduced-motion` aware).
+- **Layer Masks & Clipping Masks:** Reveal All, Hide All, From Selection masks editable with Brush/Eraser, invert/enable/disable/apply/delete, red rubylith mask overlay (`\`), and `Clip to layer below` (`Alt+Click`).
+- **Curves, Levels & Live Adjustments:** Hardware-accelerated LUT filter combining RGB + per-channel Levels (`black`/`gamma`/`white` + Auto) & monotone cubic spline Curves alongside Brightness, Contrast, Saturation, Blur, Grayscale, Sepia, and Invert + live Histogram.
+- **Document Geometry:** Non-destructive Crop tool (`C`) with aspect ratios, Image Size resampling with lock aspect, and Canvas Size with 9-point anchor grid.
+- **History Timeline, Snapshots, Grid & Clipboard:** Readable step history panel (`History` tab) with jump-to-step, up to 5 memory-capped Snapshots, Clear History confirmation, configurable artboard Grid + magnetic Snap Guides (`Alt` bypass), and full Copy/Cut/Paste/Paste-in-Place (`Ctrl+C`, `Ctrl+X`, `Ctrl+V`, `Ctrl+Shift+V`) with system PNG clipboard interop.
+- **Viewport, Export & Autosave:** 5%–800% smooth `rAF` pan/zoom (`Space+Drag`, Hand `H`, Zoom `Z`), 1x/2x PNG/JPG/WebP export (4096px clamp), Save to Gallery, and 2-second debounced IndexedDB autosave with session recovery.
 
 ---
 
@@ -226,48 +226,51 @@ The editor is architected around the unidirectional data flow pattern where the 
 
 | Shortcut | Action | Scope / Condition |
 |---|---|---|
-| <kbd>Ctrl</kbd> + <kbd>Z</kbd> | Undo | Disabled while editing text |
-| <kbd>Ctrl</kbd> + <kbd>Y</kbd> / <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> | Redo | Disabled while editing text |
-| <kbd>Ctrl</kbd> + <kbd>D</kbd> | Duplicate selected layer | Layer selected |
-| <kbd>Delete</kbd> / <kbd>Backspace</kbd> | Delete selected layer | Layer unlocked |
-| <kbd>Ctrl</kbd> + <kbd>]</kbd> | Bring layer forward | Layer selected |
-| <kbd>Ctrl</kbd> + <kbd>[</kbd> | Send layer backward | Layer selected |
-| <kbd>↑</kbd> <kbd>↓</kbd> <kbd>←</kbd> <kbd>→</kbd> | Nudge layer 1px (coalesced) | Layer unlocked |
-| <kbd>Shift</kbd> + <kbd>Arrow</kbd> | Nudge layer 10px | Layer unlocked |
-| <kbd>V</kbd> | Switch to Move tool | Canvas viewport |
-| <kbd>H</kbd> | Switch to Hand tool (Pan) | Canvas viewport |
+| <kbd>V</kbd> / <kbd>H</kbd> / <kbd>Z</kbd> | Move / Hand pan / Zoom tool | Canvas viewport |
+| <kbd>M</kbd> / <kbd>L</kbd> / <kbd>W</kbd> | Marquee / Lasso / Magic Wand | Canvas viewport |
+| <kbd>C</kbd> / <kbd>T</kbd> / <kbd>U</kbd> | Crop / Text / Shape tool | Canvas viewport |
+| <kbd>B</kbd> / <kbd>E</kbd> / <kbd>G</kbd> / <kbd>I</kbd> | Brush / Eraser / Bucket or Gradient / Eyedropper | Canvas viewport |
+| <kbd>[</kbd> / <kbd>]</kbd> | Brush size − / + | Paint & Mask |
+| <kbd>Shift</kbd> + <kbd>[</kbd> / <kbd>]</kbd> | Brush hardness − / + | Paint & Mask |
+| <kbd>Alt</kbd> + Click (Brush) | Sample color with Eyedropper | Brush tool |
+| <kbd>Alt</kbd> + Drag (Move) | Temporarily disable Snap Guides | Move tool |
 | <kbd>Space</kbd> + Drag | Temporary Pan | Canvas viewport |
-| <kbd>Ctrl</kbd> + <kbd>V</kbd> | Paste image from clipboard | Global |
-| <kbd>?</kbd> | Open Shortcuts Help modal | Global |
+| <kbd>Ctrl</kbd> + <kbd>+</kbd> / <kbd>-</kbd> / <kbd>0</kbd> / <kbd>1</kbd> | Zoom In / Out / Fit / 100% | Global (not typing) |
+| <kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Ctrl</kbd> + <kbd>Y</kbd> | Undo / Redo (or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd>) | Global (not typing) |
+| <kbd>Ctrl</kbd> + <kbd>C</kbd> / <kbd>X</kbd> / <kbd>V</kbd> | Copy / Cut / Paste layer, selection pixels, or external image | Global (not typing) |
+| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>V</kbd> | Paste in place (exact coordinates) | Global (not typing) |
+| <kbd>Ctrl</kbd> + <kbd>D</kbd> | Duplicate selected layer | Layer selected |
+| <kbd>Ctrl</kbd> + <kbd>G</kbd> / <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>G</kbd> | Group / Ungroup layers | Layer / Group selected |
+| <kbd>Ctrl</kbd> + <kbd>E</kbd> | Merge selected group | Group selected |
+| <kbd>Ctrl</kbd> + <kbd>A</kbd> / <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>A</kbd> | Select All / Deselect (or <kbd>Esc</kbd>) | Global (not typing) |
+| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>I</kbd> / <kbd>Ctrl</kbd> + <kbd>J</kbd> | Invert Selection / Layer via Copy | Global / Layer selected |
+| <kbd>\\</kbd> | Toggle red layer mask overlay | Layer with mask |
+| <kbd>Delete</kbd> / <kbd>Backspace</kbd> | Clear selection pixels on paint layer or Delete layer | Layer unlocked |
+| <kbd>Ctrl</kbd> + <kbd>]</kbd> / <kbd>[</kbd> | Bring layer forward / Send layer backward | Layer selected |
+| <kbd>↑</kbd> <kbd>↓</kbd> <kbd>←</kbd> <kbd>→</kbd> (+ <kbd>Shift</kbd>) | Nudge layer 1px (10px with Shift) | Layer unlocked |
+| <kbd>?</kbd> | Open Shortcuts Help modal | Global (not typing) |
 
 ---
 
-## ✅ Feature Parity Checklist (Old Edit Tab vs New Multi-Layer Editor)
+## ✅ Phase B Feature Parity Checklist (Parts 0–12)
 
-Every feature of the original single-canvas Edit tab has been verified in the new architecture:
+Every Phase B capability has been implemented and verified across the test suite (`part1`–`part12`, `upgradePhaseB`, `document`):
 
-| Feature from Old Edit Tab | New Editor Status | Notes / Enhancements in New Editor |
+| Phase B Part & Feature | Status | Notes / Verification |
 |---|---|---|
-| **Image Loading from Gallery** | ✅ Verified | Opens via `?img=<id>`, loads into AssetStore, auto-fits viewport. |
-| **File Picker (PNG, JPEG, WEBP)** | ✅ Verified | Multi-file support; adds each image as a new layer. |
-| **Drag & Drop Upload** | ✅ Verified | Drag-over drop hint on canvas and drop onto layers panel. |
-| **Clipboard Paste (Ctrl+V)** | ✅ Verified | Automatically converts pasted images into new layers. |
-| **Brightness Adjustment** | ✅ Verified | Non-destructive Fabric filter (-100% to +100%), rAF-throttled. |
-| **Contrast Adjustment** | ✅ Verified | Non-destructive Fabric filter (-100% to +100%). |
-| **Saturation Adjustment** | ✅ Verified | Non-destructive Fabric filter (-100% to +100%). |
-| **Blur Adjustment** | ✅ Verified | Non-destructive Fabric blur filter (0 to 100px). |
-| **Grayscale Toggle** | ✅ Verified | Recomputed from original asset without pixel degradation. |
-| **Sepia Toggle** | ✅ Verified | Non-destructive live filter toggle. |
-| **Invert Toggle** | ✅ Verified | Non-destructive live filter toggle. |
-| **Reset Adjustments** | ✅ Verified | Per-layer "Reset" + global "Reset All Adjustments". |
-| **90° Rotation (CW / CCW)** | ✅ Verified | Instant 90° rotation buttons with full undo/redo. |
-| **Horizontal / Vertical Flip** | ✅ Verified | Non-destructive axis mirroring per layer. |
-| **Hold to Compare Original** | ✅ Verified | Compares active layer to original or entire document to session start. |
-| **AI Magic Edit (img2img)** | ✅ Verified | SDXL Lightning; creates a new non-destructive layer above selection. |
-| **AI Preset Chips & Prompts** | ✅ Verified | Quick-fill chips for style transfer and editing prompts. |
-| **Undo / Redo Stack** | ✅ Verified | Upgraded from 10 flat states to 100 Immer patch states with coalescing. |
-| **Export / Download** | ✅ Verified | Upgraded with scale (1x/2x), quality, formats (PNG, JPG, WebP), 4096px clamp. |
-| **Save to Gallery** | ✅ Verified | Flattens composition and stores in existing local creations gallery. |
+| **Part 0: Architecture & Pixel History Rule** | ✅ Verified | `schemaVersion: 2`, immutable `AssetStore` with 20-bitmap LRU, 200MB memory cap & GC (`upgradePhaseB.test.js`). |
+| **Part 1: Crop, Image Size & Canvas Size** | ✅ Verified | Interactive `CropOverlay`, proportional Image Size, 9-anchor Canvas Size, paint/mask sync (`part1_crop_resize.test.js`). |
+| **Part 2: Typography & Text Layers** | ✅ Verified | On-canvas `IText`, font family/weight/style, color, outline, shadow, letter/line spacing (`part2_text.test.js`). |
+| **Part 3: Vector Shapes & Stickers** | ✅ Verified | Rect, Ellipse, Triangle, Line, Arrow, Star, Polygon + curated vector SVG sticker pack (`part3_shapes_stickers.test.js`). |
+| **Part 4: Paint Layers, Brush & Eraser** | ✅ Verified | Quadratic smoothing, pressure, `[`/`]` size & `Shift+[`/`]` hardness, dirty-rect rendering (`part4_paint.test.js`). |
+| **Part 5: Fill Layers, Gradients & Eyedropper** | ✅ Verified | 2–5 stop linear/radial Gradient Editor, Paint Bucket (`G`), Gradient Fill (`G`), Eyedropper (`I`) (`part5_fills_eyedropper.test.js`). |
+| **Part 7: Curves & Levels** | ✅ Verified | RGB & channel Histogram, Levels (Black/Gamma/White/Auto), monotone cubic spline Curves LUT (`part7_curves_levels.test.js`). |
+| **Part 8: Selections** | ✅ Verified | 8-bit selection mask (view state), Marquee (`M`), Lasso (`L`), Shift/Alt modes, Ctrl+J Copy Layer (`part8_selections.test.js`). |
+| **Part 9: Magic Wand & Selection Refinement** | ✅ Verified | Scanline Worker Magic Wand (`W`), Color Range, Grow/Shrink/Smooth/Feather, Refine Edge (`part9_magic_wand_refine.test.js`). |
+| **Part 10: Layer Masks & Clipping Masks** | ✅ Verified | Reveal/Hide/Selection masks, Brush/Eraser mask painting, Invert/Apply/Delete, `\` overlay, Clipping (`part10_masks.test.js`). |
+| **Part 11: Layer Groups** | ✅ Verified | Flat `parentId` hierarchy up to 3 levels, isolated group compositing, drag reparenting, Merge Group (`part11_groups.test.js`). |
+| **Part 12: Editor UX & 4096px Stress Check** | ✅ Verified | History panel + 5 Snapshots, Grid & Snap Guides, Clipboard Cut/Copy/Paste + PNG interop, shortcuts, 4K check (`part12_ux.test.js`). |
+| **Phase A Legacy Parity** | ✅ Verified | All original Edit tab features (Gallery load, Adjustments, AI Restyle, Export, Autosave) & v1 migration preserved. |
 
 ### 4. Profile & Preferences
 - **Overview:** Deterministic gradient avatar with initials, member since, last sign-in, and generation statistics.

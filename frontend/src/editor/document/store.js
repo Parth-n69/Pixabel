@@ -9,12 +9,154 @@ import { serializeDocument } from './serialize.js';
 enablePatches();
 
 export const MAX_HISTORY = 100;
+export const MAX_SNAPSHOTS = 5;
 export const DEFAULT_MAX_PIXEL_MEMORY_BYTES = 200 * 1024 * 1024; // 200 MB
 
+function cloneSelection(sel) {
+  if (!sel) return null;
+  return {
+    ...sel,
+    bounds: sel.bounds ? { ...sel.bounds } : null,
+    mask: sel.mask ? new Uint8Array(sel.mask) : null,
+  };
+}
+
 /**
- * Helper to compute the estimated pixel memory consumed by the undo stack.
+ * Produce a readable human-friendly step name for an editor action.
  */
-function computeUndoStackPixelMemory(undoStack, assetStore) {
+export function getActionLabel(action, doc = null) {
+  if (!action) return 'Edit';
+  if (typeof action.label === 'string' && action.label.trim()) {
+    return action.label.trim();
+  }
+
+  switch (action.type) {
+    case 'addLayer': {
+      const t = action.payload?.type || 'image';
+      if (t === 'paint') return 'Add paint layer';
+      if (t === 'fill') return 'Add fill layer';
+      if (t === 'text') return 'Add text';
+      if (t === 'shape') {
+        return action.payload?.shape === 'sticker' ? 'Add sticker' : 'Add shape';
+      }
+      if (t === 'group') return 'Add group';
+      return 'Add layer';
+    }
+    case 'deleteLayer':
+      return 'Delete layer';
+    case 'duplicateLayer':
+      return 'Duplicate layer';
+    case 'reorderLayer':
+      return 'Reorder layer';
+    case 'groupLayers':
+      return 'Group layers';
+    case 'ungroupLayers':
+      return 'Ungroup layers';
+    case 'toggleGroupExpanded':
+      return 'Toggle group';
+    case 'setLayerParent':
+      return 'Move layer in group';
+    case 'mergeGroup':
+      return 'Merge group';
+    case 'renameLayer':
+      return action.name ? `Rename to "${action.name}"` : 'Rename layer';
+    case 'setVisible':
+      return action.visible ? 'Show layer' : 'Hide layer';
+    case 'setLocked':
+      return action.locked ? 'Lock layer' : 'Unlock layer';
+    case 'setOpacity':
+      return 'Change opacity';
+    case 'setBlendMode':
+      return `Blend mode: ${action.blendMode || 'normal'}`;
+    case 'setLayerAsset':
+      return 'Pixel edit';
+    case 'setLayerMask':
+      if (!action.mask) return 'Delete mask';
+      return 'Edit mask';
+    case 'applyLayerMask':
+      return 'Apply mask';
+    case 'setClipToBelow':
+      return action.clipToBelow ? 'Clip to layer below' : 'Release clipping mask';
+    case 'updateLayer': {
+      const layer = doc?.layers?.find((l) => l.id === action.layerId);
+      if (layer?.type === 'text') return 'Edit text';
+      if (layer?.type === 'shape') return 'Edit shape';
+      if (layer?.type === 'fill') return 'Edit fill';
+      return 'Update layer';
+    }
+    case 'transformLayer':
+      return 'Move / Transform';
+    case 'flipLayer':
+      return action.axis === 'x' ? 'Flip horizontal' : 'Flip vertical';
+    case 'rotateLayer90':
+      return action.direction === 'cw' ? 'Rotate 90° CW' : 'Rotate 90° CCW';
+    case 'setAdjustments': {
+      const adj = action.adjustments || {};
+      if (adj.curves && !adj.levels && adj.brightness === undefined) return 'Curves';
+      if (adj.levels && !adj.curves && adj.brightness === undefined) return 'Levels';
+      return 'Adjustments';
+    }
+    case 'resetAdjustments':
+      return 'Reset adjustments';
+    case 'resetAllAdjustments':
+      return 'Reset all adjustments';
+    case 'mergeDown':
+      return 'Merge down';
+    case 'flatten':
+      return 'Flatten layers';
+    case 'setDocumentSize':
+      return 'Document size preset';
+    case 'applyCrop':
+    case 'cropDocument':
+      return 'Crop';
+    case 'resizeImage':
+    case 'scaleDocument':
+      return 'Image size';
+    case 'resizeCanvas':
+    case 'resizeDocumentWithAnchor':
+      return 'Canvas size';
+    case 'resetDocumentSize':
+      return 'Reset size';
+    case 'loadDocument':
+      return 'Load document';
+    default:
+      return action.type || 'Edit';
+  }
+}
+
+/**
+ * Compute pixel memory consumed by snapshots (asset IDs + explicit bytes).
+ */
+function computeSnapshotPixelMemory(snapshots, assetStore, excludedAssetIds = new Set()) {
+  if (!Array.isArray(snapshots) || snapshots.length === 0) return 0;
+  const assetIds = new Set();
+  let explicitBytes = 0;
+
+  for (const snap of snapshots) {
+    if (!snap) continue;
+    if (typeof snap.byteSize === 'number' && snap.byteSize > 0) {
+      explicitBytes += snap.byteSize;
+    }
+    const layers = snap.document?.layers || [];
+    for (const l of layers) {
+      if (l.assetId && !excludedAssetIds.has(l.assetId)) assetIds.add(l.assetId);
+      if (l.mask?.assetId && !excludedAssetIds.has(l.mask.assetId)) assetIds.add(l.mask.assetId);
+    }
+  }
+
+  let assetStoreBytes = 0;
+  if (assetStore) {
+    for (const id of assetIds) {
+      assetStoreBytes += assetStore.getSize(id) || 0;
+    }
+  }
+  return explicitBytes + assetStoreBytes;
+}
+
+/**
+ * Helper to compute the estimated pixel memory consumed by the undo stack (plus retained snapshot assets).
+ */
+function computeUndoStackPixelMemory(undoStack, assetStore, snapshots = []) {
   const assetIds = new Set();
   let explicitBytes = 0;
 
@@ -42,7 +184,8 @@ function computeUndoStackPixelMemory(undoStack, assetStore) {
     }
   }
 
-  return explicitBytes + assetStoreBytes;
+  const snapshotBytes = computeSnapshotPixelMemory(snapshots, assetStore, assetIds);
+  return explicitBytes + assetStoreBytes + snapshotBytes;
 }
 
 /**
@@ -68,14 +211,14 @@ export function createEditorStore(initialDoc, optionsOrAssetStore = {}) {
     /**
      * Enforce pixel memory cap on the undo stack, dropping oldest steps if needed.
      */
-    function enforcePixelMemoryLimit(undoStack) {
-      let totalMem = computeUndoStackPixelMemory(undoStack, activeAssetStore);
+    function enforcePixelMemoryLimit(undoStack, snapshots = get()?.snapshots || []) {
+      let totalMem = computeUndoStackPixelMemory(undoStack, activeAssetStore, snapshots);
       let dropped = false;
 
       while (totalMem > maxPixelMemoryBytes && undoStack.length > 1) {
         undoStack.shift();
         dropped = true;
-        totalMem = computeUndoStackPixelMemory(undoStack, activeAssetStore);
+        totalMem = computeUndoStackPixelMemory(undoStack, activeAssetStore, snapshots);
       }
 
       if (dropped) {
@@ -111,6 +254,28 @@ export function createEditorStore(initialDoc, optionsOrAssetStore = {}) {
       selection: null, // null | { width: number, height: number, mask: Uint8Array, bounds: { x, y, width, height } }
       lastNotice: null,
 
+      // Grid & Snap view state (NOT saved in document JSON)
+      gridSettings: {
+        enabled: false,
+        size: 32,
+        color: '#d4af37',
+      },
+      snapEnabled: true,
+
+      setGridSettings(updates) {
+        set((s) => ({
+          gridSettings: {
+            ...s.gridSettings,
+            ...updates,
+            size: updates?.size !== undefined ? Math.max(4, Math.min(512, Math.round(Number(updates.size) || 32))) : s.gridSettings.size,
+          },
+        }));
+      },
+
+      setSnapEnabled(enabled) {
+        set({ snapEnabled: Boolean(enabled) });
+      },
+
       /** Attach an AssetStore instance. */
       setAssetStore(store) {
         activeAssetStore = store;
@@ -124,13 +289,14 @@ export function createEditorStore(initialDoc, optionsOrAssetStore = {}) {
         maxPixelMemoryBytes = bytes;
         const state = get();
         const undoStack = [...state._undoStack];
-        enforcePixelMemoryLimit(undoStack);
+        enforcePixelMemoryLimit(undoStack, state.snapshots);
         set({ _undoStack: undoStack });
       },
 
-      /** Get current pixel history memory in bytes. */
+      /** Get current pixel history + snapshot memory in bytes. */
       getPixelHistoryMemory: () => {
-        return computeUndoStackPixelMemory(get()._undoStack, activeAssetStore);
+        const s = get();
+        return computeUndoStackPixelMemory(s._undoStack, activeAssetStore, s.snapshots);
       },
 
       /** Collect unreferenced assets in the attached AssetStore. */
@@ -164,6 +330,7 @@ export function createEditorStore(initialDoc, optionsOrAssetStore = {}) {
           width: initial.width,
           height: initial.height,
           layers: initial.layers,
+          label: 'Reset size',
         });
       },
 
@@ -179,14 +346,17 @@ export function createEditorStore(initialDoc, optionsOrAssetStore = {}) {
           selection: null,
           _undoStack: [],
           _redoStack: [],
+          snapshots: [],
           lastNotice: null,
         });
       },
 
-      // ── History state (not part of the document) ──
+      // ── History & Snapshots state (not part of the document) ──
       _undoStack: [],
       _redoStack: [],
+      snapshots: [],
       _gestureActive: false,
+      _gestureLabel: null,
       _gesturePatches: [],
       _gestureInversePatches: [],
       _gesturePixelBytes: 0,
@@ -222,16 +392,19 @@ export function createEditorStore(initialDoc, optionsOrAssetStore = {}) {
        * Update selection mask (view state, NOT saved in project JSON)
        * and record an undoable history step.
        */
-      setSelection(nextSelection) {
+      setSelection(nextSelection, label) {
         const state = get();
         const prev = state.selection;
         if (prev === nextSelection) return;
         if (!prev && !nextSelection) return;
 
+        const stepLabel = label || (nextSelection ? 'Selection' : 'Deselect');
         const entry = {
           patches: [],
           inversePatches: [],
           pixelBytes: 0,
+          label: stepLabel,
+          timestamp: Date.now(),
           selectionBefore: prev,
           selectionAfter: nextSelection,
         };
@@ -253,7 +426,7 @@ export function createEditorStore(initialDoc, optionsOrAssetStore = {}) {
       },
 
       /** Commit a selection drag from initialSelection to finalSelection as ONE history step. */
-      commitSelection(initialSelection, finalSelection) {
+      commitSelection(initialSelection, finalSelection, label = 'Move selection') {
         const state = get();
         if (initialSelection === finalSelection) return;
         if (!initialSelection && !finalSelection) return;
@@ -262,6 +435,8 @@ export function createEditorStore(initialDoc, optionsOrAssetStore = {}) {
           patches: [],
           inversePatches: [],
           pixelBytes: 0,
+          label,
+          timestamp: Date.now(),
           selectionBefore: initialSelection,
           selectionAfter: finalSelection,
         };
@@ -281,7 +456,7 @@ export function createEditorStore(initialDoc, optionsOrAssetStore = {}) {
        * Dispatch an action to mutate the document.
        * Patches are recorded automatically for undo / redo.
        */
-      dispatch(action) {
+      dispatch(action, label) {
         const state = get();
         const [nextDoc, patches, inversePatches] = produceWithPatches(
           state.document,
@@ -290,6 +465,7 @@ export function createEditorStore(initialDoc, optionsOrAssetStore = {}) {
 
         if (patches.length === 0) return; // no-op
 
+        const resolvedLabel = label || getActionLabel(action, state.document);
         let stepPixelBytes = action.byteSize || action.pixelBytes || 0;
         if (!stepPixelBytes && action.type === 'setLayerAsset' && activeAssetStore) {
           stepPixelBytes = activeAssetStore.getSize(action.assetId);
@@ -299,6 +475,7 @@ export function createEditorStore(initialDoc, optionsOrAssetStore = {}) {
           // Accumulate into the running gesture
           set({
             document: nextDoc,
+            _gestureLabel: state._gestureLabel || resolvedLabel,
             _gesturePatches: [...state._gesturePatches, ...patches],
             _gestureInversePatches: [
               ...inversePatches,
@@ -312,13 +489,15 @@ export function createEditorStore(initialDoc, optionsOrAssetStore = {}) {
             patches,
             inversePatches,
             pixelBytes: stepPixelBytes,
+            label: resolvedLabel,
+            timestamp: Date.now(),
           };
           const undoStack = [...state._undoStack, entry];
           if (undoStack.length > MAX_HISTORY) {
             undoStack.splice(0, undoStack.length - MAX_HISTORY);
           }
 
-          enforcePixelMemoryLimit(undoStack);
+          enforcePixelMemoryLimit(undoStack, state.snapshots);
 
           set({
             document: nextDoc,
@@ -328,10 +507,11 @@ export function createEditorStore(initialDoc, optionsOrAssetStore = {}) {
         }
       },
 
-      /** Start coalescing dispatches into a single undo step (e.g. slider drag, brush stroke). */
-      beginGesture() {
+      /** Start coalescing dispatches into a single undo step (e.g. slider drag, arrow nudge). */
+      beginGesture(label = null) {
         set({
           _gestureActive: true,
+          _gestureLabel: label,
           _gesturePatches: [],
           _gestureInversePatches: [],
           _gesturePixelBytes: 0,
@@ -348,16 +528,19 @@ export function createEditorStore(initialDoc, optionsOrAssetStore = {}) {
             patches: state._gesturePatches,
             inversePatches: state._gestureInversePatches,
             pixelBytes: state._gesturePixelBytes,
+            label: state._gestureLabel || 'Edit',
+            timestamp: Date.now(),
           };
           const undoStack = [...state._undoStack, entry];
           if (undoStack.length > MAX_HISTORY) {
             undoStack.splice(0, undoStack.length - MAX_HISTORY);
           }
 
-          enforcePixelMemoryLimit(undoStack);
+          enforcePixelMemoryLimit(undoStack, state.snapshots);
 
           set({
             _gestureActive: false,
+            _gestureLabel: null,
             _gesturePatches: [],
             _gestureInversePatches: [],
             _gesturePixelBytes: 0,
@@ -367,6 +550,7 @@ export function createEditorStore(initialDoc, optionsOrAssetStore = {}) {
         } else {
           set({
             _gestureActive: false,
+            _gestureLabel: null,
             _gesturePatches: [],
             _gestureInversePatches: [],
             _gesturePixelBytes: 0,
@@ -415,6 +599,176 @@ export function createEditorStore(initialDoc, optionsOrAssetStore = {}) {
       },
 
       /**
+       * Jump directly to any step index in the combined timeline:
+       * 0 = baseline before _undoStack[0]
+       * 1.._undoStack.length = undo steps (current = _undoStack.length)
+       * _undoStack.length + 1..total = redo steps
+       */
+      jumpToHistory(targetIndex) {
+        const state = get();
+        const total = state._undoStack.length + state._redoStack.length;
+        const clamped = Math.max(0, Math.min(total, Math.round(targetIndex)));
+        const currentIdx = state._undoStack.length;
+        if (clamped === currentIdx) return;
+
+        let doc = state.document;
+        let sel = state.selection;
+        const undoStack = [...state._undoStack];
+        const redoStack = [...state._redoStack];
+
+        if (clamped < currentIdx) {
+          const steps = currentIdx - clamped;
+          for (let i = 0; i < steps; i++) {
+            const entry = undoStack.pop();
+            if (!entry) break;
+            if (entry.inversePatches && entry.inversePatches.length > 0) {
+              doc = applyPatches(doc, entry.inversePatches);
+            }
+            if ('selectionBefore' in entry) {
+              sel = entry.selectionBefore;
+            }
+            redoStack.push(entry);
+          }
+        } else {
+          const steps = clamped - currentIdx;
+          for (let i = 0; i < steps; i++) {
+            const entry = redoStack.pop();
+            if (!entry) break;
+            if (entry.patches && entry.patches.length > 0) {
+              doc = applyPatches(doc, entry.patches);
+            }
+            if ('selectionAfter' in entry) {
+              sel = entry.selectionAfter;
+            }
+            undoStack.push(entry);
+          }
+        }
+
+        set({
+          document: doc,
+          selection: sel,
+          _undoStack: undoStack,
+          _redoStack: redoStack,
+        });
+      },
+
+      /**
+       * Clear undo and redo history (keeps the current document intact)
+       * and collect garbage assets no longer referenced.
+       */
+      clearHistory() {
+        set({
+          _undoStack: [],
+          _redoStack: [],
+          _gestureActive: false,
+          _gestureLabel: null,
+          _gesturePatches: [],
+          _gestureInversePatches: [],
+          _gesturePixelBytes: 0,
+        });
+        if (activeAssetStore) {
+          activeAssetStore.collectGarbage(get());
+        }
+      },
+
+      /**
+       * Create a named state snapshot (up to 5) while respecting the pixel memory cap.
+       */
+      createSnapshot(name, extraOpts = {}) {
+        const state = get();
+        if (state.snapshots.length >= MAX_SNAPSHOTS) {
+          return {
+            ok: false,
+            error: `Maximum of ${MAX_SNAPSHOTS} snapshots reached. Delete a snapshot first.`,
+          };
+        }
+
+        const docCopy = serializeDocument(state.document);
+        const selCopy = cloneSelection(state.selection);
+        const label =
+          typeof name === 'string' && name.trim()
+            ? name.trim()
+            : `Snapshot ${state.snapshots.length + 1}`;
+
+        const snap = {
+          id: `snap-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          name: label,
+          timestamp: Date.now(),
+          document: docCopy,
+          selection: selCopy,
+          byteSize: Number(extraOpts.byteSize) || 0,
+        };
+
+        const nextSnapshots = [...state.snapshots, snap];
+        const snapOnlyMem = computeSnapshotPixelMemory(nextSnapshots, activeAssetStore);
+        if (snapOnlyMem > maxPixelMemoryBytes) {
+          return {
+            ok: false,
+            error: 'Snapshot exceeds pixel history memory limit.',
+          };
+        }
+
+        const undoStack = [...state._undoStack];
+        enforcePixelMemoryLimit(undoStack, nextSnapshots);
+
+        set({
+          snapshots: nextSnapshots,
+          _undoStack: undoStack,
+        });
+        return { ok: true, snapshot: snap };
+      },
+
+      /**
+       * Restore a saved snapshot as a single undoable history step.
+       */
+      restoreSnapshot(snapshotId) {
+        const state = get();
+        const snap = state.snapshots.find((s) => s.id === snapshotId);
+        if (!snap) return false;
+
+        const targetDoc = serializeDocument(snap.document);
+        const targetSel = cloneSelection(snap.selection);
+        const [nextDoc, patches, inversePatches] = produceWithPatches(
+          state.document,
+          (draft) => applyAction(draft, { type: 'loadDocument', document: targetDoc }),
+        );
+
+        const entry = {
+          patches,
+          inversePatches,
+          pixelBytes: 0,
+          label: `Restore snapshot: ${snap.name}`,
+          timestamp: Date.now(),
+          selectionBefore: state.selection,
+          selectionAfter: targetSel,
+        };
+
+        const undoStack = [...state._undoStack, entry];
+        if (undoStack.length > MAX_HISTORY) {
+          undoStack.splice(0, undoStack.length - MAX_HISTORY);
+        }
+        enforcePixelMemoryLimit(undoStack, state.snapshots);
+
+        set({
+          document: nextDoc,
+          selection: targetSel,
+          _undoStack: undoStack,
+          _redoStack: [],
+        });
+        return true;
+      },
+
+      /** Delete a saved snapshot and run garbage collection. */
+      deleteSnapshot(snapshotId) {
+        set((s) => ({
+          snapshots: s.snapshots.filter((snap) => snap.id !== snapshotId),
+        }));
+        if (activeAssetStore) {
+          activeAssetStore.collectGarbage(get());
+        }
+      },
+
+      /**
        * Commit a pixel edit on a layer.
        * Adds the new asset to AssetStore and dispatches setLayerAsset as ONE history step.
        */
@@ -455,6 +809,7 @@ export function commitPixelEdit(store, assetStore, layerId, blob, options = {}) 
     layerId,
     assetId,
     byteSize,
+    label: options.label || 'Pixel edit',
   });
 
   return { assetId, objectUrl };
@@ -493,6 +848,7 @@ export function commitMaskEdit(store, assetStore, layerId, blob, options = {}) {
       assetId,
     },
     byteSize,
+    label: options.label || 'Edit mask',
   });
 
   return { assetId, objectUrl };

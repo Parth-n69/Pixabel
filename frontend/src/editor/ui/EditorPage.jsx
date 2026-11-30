@@ -5,7 +5,17 @@ import { createDefaultDocument, createDefaultLayer } from '../document/schema.js
 import { createDefaultLinearGradient } from '../engine/gradients.js';
 import { selectAllMask, invertSelectionMask } from '../engine/selectionEngine.js';
 import { AssetStore } from '../engine/assetStore.js';
-import { loadImageUrlIntoEditor, mergeGroupLayers } from '../engine/imageLoader.js';
+import {
+  loadImageIntoEditor,
+  loadImageUrlIntoEditor,
+  mergeGroupLayers,
+} from '../engine/imageLoader.js';
+import {
+  copyLayersToClipboard,
+  copyPixelsToClipboard,
+  pasteFromInternalClipboard,
+  getInternalClipboard,
+} from '../engine/clipboardEngine.js';
 import { Storage } from '../../lib/storage.js';
 import { saveDraft, loadDraft, clearDraft } from '../document/persistence.js';
 import { useToast } from '../../components/Toast.jsx';
@@ -13,6 +23,7 @@ import { EditorCanvas } from './EditorCanvas.jsx';
 import { EditorToolbar } from './EditorToolbar.jsx';
 import { PropertiesPanel } from './PropertiesPanel.jsx';
 import { LayersPanel } from './LayersPanel.jsx';
+import { HistoryPanel } from './HistoryPanel.jsx';
 import { ZoomBar } from './ZoomBar.jsx';
 import { ExportDialog } from './ExportDialog.jsx';
 import { ShortcutsModal } from './ShortcutsModal.jsx';
@@ -55,13 +66,17 @@ export function EditorPage() {
   const [draftToRestore, setDraftToRestore] = useState(null);
   const [sidebarTab, setSidebarTab] = useState('split');
   const [layerCount, setLayerCount] = useState(0);
+  const [historyCount, setHistoryCount] = useState(0);
   const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
   const [isImageSizeOpen, setIsImageSizeOpen] = useState(false);
   const [isCanvasSizeOpen, setIsCanvasSizeOpen] = useState(false);
   const [activeTool, setActiveTool] = useState('move');
+  const activeToolRef = useRef('move');
   const [activeShapeKind, setActiveShapeKind] = useState('rectangle');
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
   const [paintLayerOffer, setPaintLayerOffer] = useState(null);
+  const focusLeftSinceCopyRef = useRef(false);
+  const nativePasteHandledRef = useRef(false);
   const [brushSettings, setBrushSettings] = useState({
     size: 20,
     hardness: 0.8,
@@ -131,6 +146,7 @@ export function EditorPage() {
 
   const handleSelectTool = useCallback(
     (tool) => {
+      activeToolRef.current = tool;
       setActiveTool(tool);
       viewportRef.current?.setTool(tool === 'crop' ? 'hand' : tool);
       viewportRef.current?.adapter?.setActiveTool(tool);
@@ -140,6 +156,8 @@ export function EditorPage() {
       announce(
         tool === 'hand'
           ? 'Hand tool active'
+          : tool === 'zoom'
+          ? 'Zoom tool active'
           : tool === 'crop'
           ? 'Crop tool active'
           : tool === 'brush'
@@ -148,6 +166,8 @@ export function EditorPage() {
           ? 'Eraser tool active'
           : tool === 'bucket'
           ? 'Paint bucket tool active'
+          : tool === 'gradient'
+          ? 'Gradient tool active'
           : tool === 'eyedropper'
           ? 'Eyedropper tool active'
           : tool === 'select-rect'
@@ -173,14 +193,14 @@ export function EditorPage() {
   const handleSelectAll = useCallback(() => {
     if (!storeRef.current) return;
     const doc = storeRef.current.getState().document;
-    storeRef.current.getState().setSelection(selectAllMask(doc.width, doc.height));
+    storeRef.current.getState().setSelection(selectAllMask(doc.width, doc.height), 'Select all');
     announce('Selected all');
   }, [announce]);
 
   const handleDeselect = useCallback(() => {
     if (!storeRef.current) return;
     if (storeRef.current.getState().selection) {
-      storeRef.current.getState().setSelection(null);
+      storeRef.current.getState().setSelection(null, 'Deselect');
       announce('Selection cleared');
     }
   }, [announce]);
@@ -190,7 +210,7 @@ export function EditorPage() {
     const state = storeRef.current.getState();
     const doc = state.document;
     const inverted = invertSelectionMask(state.selection, doc.width, doc.height);
-    state.setSelection(inverted);
+    state.setSelection(inverted, 'Invert selection');
     announce('Selection inverted');
   }, [announce]);
 
@@ -336,6 +356,125 @@ export function EditorPage() {
     }
   }, [announce]);
 
+  const handleCopyOrCut = useCallback(
+    async (isCut = false) => {
+      if (!storeRef.current || !assetStoreRef.current) return;
+      const store = storeRef.current;
+      const assetStore = assetStoreRef.current;
+      const state = store.getState();
+
+      // 1. Copy/Cut selection pixels if an active selection exists
+      if (state.selection && viewportRef.current?.adapter) {
+        const extracted = await viewportRef.current.adapter.extractSelectionPixels();
+        if (extracted?.blob) {
+          focusLeftSinceCopyRef.current = false;
+          await copyPixelsToClipboard({
+            blob: extracted.blob,
+            bounds: extracted.bounds,
+            layerName: extracted.layerName,
+          });
+          if (isCut) {
+            const selLayer = state.document.layers.find((l) => l.id === state.selectedLayerId);
+            if (selLayer?.type === 'paint' && !selLayer.locked) {
+              viewportRef.current.adapter.clearSelection('Cut selection');
+            }
+          }
+          announce(isCut ? 'Cut selection pixels' : 'Copied selection pixels');
+          showToast(isCut ? 'Cut selection pixels' : 'Copied selection to clipboard', 'info');
+          return;
+        }
+      }
+
+      // 2. Otherwise copy/cut selected layer (JSON + assets)
+      const selId = state.selectedLayerId;
+      if (!selId) return;
+      const selLayer = state.document.layers.find((l) => l.id === selId);
+      if (!selLayer) return;
+
+      focusLeftSinceCopyRef.current = false;
+      copyLayersToClipboard({ store, assetStore, layerIds: [selId] });
+      if (isCut && !selLayer.locked) {
+        store.getState().dispatch({ type: 'deleteLayer', layerId: selId }, 'Cut layer');
+        const nextLayers = store.getState().document.layers;
+        store.getState().setSelectedLayerId(
+          nextLayers.length > 0 ? nextLayers[nextLayers.length - 1].id : null,
+        );
+      }
+      announce(isCut ? `Cut layer ${selLayer.name}` : `Copied layer ${selLayer.name}`);
+      showToast(isCut ? `Cut "${selLayer.name}"` : `Copied "${selLayer.name}"`, 'info');
+    },
+    [announce, showToast],
+  );
+
+  // Track window blur so external clipboard copies override earlier internal copies
+  useEffect(() => {
+    const onBlur = () => {
+      focusLeftSinceCopyRef.current = true;
+    };
+    window.addEventListener('blur', onBlur);
+    return () => window.removeEventListener('blur', onBlur);
+  }, []);
+
+  // Unified clipboard paste listener (handles external PNG/image paste + internal JSON/pixel paste)
+  useEffect(() => {
+    if (!ready || !storeRef.current || !assetStoreRef.current) return;
+    const store = storeRef.current;
+    const assetStore = assetStoreRef.current;
+
+    const handlePaste = async (e) => {
+      const target = e.target || document.activeElement;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+        return;
+      }
+
+      nativePasteHandledRef.current = true;
+      const items = e.clipboardData?.items;
+      const imageFiles = [];
+      if (items) {
+        for (let i = 0; i < items.length; i++) {
+          if (items[i].type.startsWith('image/')) {
+            const file = items[i].getAsFile();
+            if (file) imageFiles.push(file);
+          }
+        }
+      }
+
+      const internal = getInternalClipboard();
+      const matchesOwnPixels =
+        internal?.kind === 'pixels' &&
+        imageFiles.length === 1 &&
+        !focusLeftSinceCopyRef.current &&
+        (!internal.writtenPngSize || imageFiles[0].size === internal.writtenPngSize);
+
+      if (imageFiles.length > 0 && !matchesOwnPixels) {
+        e.preventDefault();
+        const hadLayers = store.getState().document.layers.length > 0;
+        for (const file of imageFiles) {
+          await loadImageIntoEditor(file, assetStore, store);
+        }
+        if (!hadLayers) {
+          const doc = store.getState().document;
+          viewportRef.current?.zoomToFit(doc.width, doc.height);
+        }
+        announce('Pasted image from clipboard');
+        showToast('Pasted image layer', 'success');
+        return;
+      }
+
+      if (internal) {
+        e.preventDefault();
+        const pasted = pasteFromInternalClipboard({ store, assetStore, inPlace: false });
+        if (pasted.length > 0) {
+          announce('Pasted layer');
+        }
+      }
+    };
+
+    window.addEventListener('paste', handlePaste);
+    return () => window.removeEventListener('paste', handlePaste);
+  }, [ready, announce, showToast]);
+
   // ── Unsaved-changes warning on page leave ─────────────────
   useEffect(() => {
     const handleBeforeUnload = (e) => {
@@ -397,7 +536,74 @@ export function EditorPage() {
         return;
       }
 
-      // 3. Duplicate: Ctrl+D (stays Duplicate Layer)
+      // 3. Copy / Cut / Paste: Ctrl+C, Ctrl+X, Ctrl+Shift+V, Ctrl+V fallback
+      if (cmdOrCtrl && !e.shiftKey && (key === 'c' || key === 'C')) {
+        e.preventDefault();
+        handleCopyOrCut(false);
+        return;
+      }
+      if (cmdOrCtrl && !e.shiftKey && (key === 'x' || key === 'X')) {
+        e.preventDefault();
+        handleCopyOrCut(true);
+        return;
+      }
+      if (cmdOrCtrl && e.shiftKey && (key === 'v' || key === 'V')) {
+        e.preventDefault();
+        if (getInternalClipboard() && assetStoreRef.current) {
+          const pasted = pasteFromInternalClipboard({
+            store,
+            assetStore: assetStoreRef.current,
+            inPlace: true,
+          });
+          if (pasted.length > 0) {
+            announce('Pasted in place');
+            showToast('Pasted in place', 'info');
+          }
+        }
+        return;
+      }
+      if (cmdOrCtrl && !e.shiftKey && (key === 'v' || key === 'V')) {
+        // Allow native `paste` event to run first; fallback if synthetic keydown has no ClipboardEvent
+        nativePasteHandledRef.current = false;
+        setTimeout(() => {
+          if (!nativePasteHandledRef.current && getInternalClipboard() && assetStoreRef.current) {
+            const pasted = pasteFromInternalClipboard({
+              store,
+              assetStore: assetStoreRef.current,
+              inPlace: false,
+            });
+            if (pasted.length > 0) announce('Pasted layer');
+          }
+        }, 25);
+        return;
+      }
+
+      // 3a. Zoom shortcuts: Ctrl+0 (Fit), Ctrl+1 (100%), Ctrl+= / Ctrl++ (In), Ctrl+- (Out)
+      if (cmdOrCtrl && !e.shiftKey && key === '0') {
+        e.preventDefault();
+        const d = store.getState().document;
+        viewportRef.current?.zoomToFit(d.width, d.height);
+        announce('Zoomed to fit');
+        return;
+      }
+      if (cmdOrCtrl && !e.shiftKey && key === '1') {
+        e.preventDefault();
+        viewportRef.current?.zoomToActual();
+        announce('Zoomed to 100%');
+        return;
+      }
+      if (cmdOrCtrl && (key === '=' || key === '+')) {
+        e.preventDefault();
+        viewportRef.current?.zoomIn();
+        return;
+      }
+      if (cmdOrCtrl && (key === '-' || key === '_')) {
+        e.preventDefault();
+        viewportRef.current?.zoomOut();
+        return;
+      }
+
+      // 3b. Duplicate: Ctrl+D (stays Duplicate Layer)
       if (cmdOrCtrl && (key === 'd' || key === 'D')) {
         e.preventDefault();
         const selId = store.getState().selectedLayerId;
@@ -505,18 +711,22 @@ export function EditorPage() {
       }
 
       // 5. Reorder: Ctrl+[ (Send backward) and Ctrl+] (Bring forward)
-      if (cmdOrCtrl && (key === '[' || key === ']')) {
+      if (
+        cmdOrCtrl &&
+        (key === '[' || key === ']' || e.code === 'BracketLeft' || e.code === 'BracketRight')
+      ) {
         e.preventDefault();
+        const isRight = key === ']' || e.code === 'BracketRight';
         const selId = store.getState().selectedLayerId;
         if (selId) {
           const layers = store.getState().document.layers;
           const fromIdx = layers.findIndex((l) => l.id === selId);
           if (fromIdx !== -1) {
-            const delta = key === ']' ? 1 : -1;
+            const delta = isRight ? 1 : -1;
             const toIndex = Math.max(0, Math.min(layers.length - 1, fromIdx + delta));
             if (toIndex !== fromIdx) {
               store.getState().dispatch({ type: 'reorderLayer', layerId: selId, toIndex });
-              announce(key === ']' ? 'Layer brought forward' : 'Layer sent backward');
+              announce(isRight ? 'Layer brought forward' : 'Layer sent backward');
             }
           }
         }
@@ -524,21 +734,31 @@ export function EditorPage() {
       }
 
       // 5b. Brush & Eraser Size and Hardness shortcuts: [ / ] and Shift+[ / Shift+]
-      if (!cmdOrCtrl && !e.altKey && (key === '[' || key === ']')) {
+      if (
+        !cmdOrCtrl &&
+        !e.altKey &&
+        (key === '[' ||
+          key === ']' ||
+          key === '{' ||
+          key === '}' ||
+          e.code === 'BracketLeft' ||
+          e.code === 'BracketRight')
+      ) {
         e.preventDefault();
-        if (e.shiftKey) {
-          const delta = key === ']' ? 0.1 : -0.1;
+        const isRight = key === ']' || key === '}' || e.code === 'BracketRight';
+        if (e.shiftKey || key === '{' || key === '}') {
+          const delta = isRight ? 0.1 : -0.1;
           const currentHardness = brushSettingsRef.current?.hardness ?? 0.8;
           const h = Math.max(0, Math.min(1, Math.round((currentHardness + delta) * 10) / 10));
           handleUpdateBrushSettings({ hardness: h });
           announce(`Brush hardness ${Math.round(h * 100)}%`);
         } else {
           const curSize = brushSettingsRef.current?.size || 20;
-          let delta = key === ']' ? 5 : -5;
-          if (key === ']' && curSize < 10) delta = 1;
-          else if (key === '[' && curSize <= 10) delta = -1;
-          else if (key === ']' && curSize >= 50) delta = 10;
-          else if (key === '[' && curSize > 50) delta = -10;
+          let delta = isRight ? 5 : -5;
+          if (isRight && curSize < 10) delta = 1;
+          else if (!isRight && curSize <= 10) delta = -1;
+          else if (isRight && curSize >= 50) delta = 10;
+          else if (!isRight && curSize > 50) delta = -10;
           const s = Math.max(1, Math.min(500, curSize + delta));
           handleUpdateBrushSettings({ size: s });
           announce(`Brush size ${s}px`);
@@ -546,7 +766,7 @@ export function EditorPage() {
         return;
       }
 
-      // 6. Tool switching: V for Move, H for Hand, C for Crop, B for Brush, E for Eraser, T for Text, U for Shape, ? for Help
+      // 6. Tool switching (ignored while typing): V, M, L, W, C, T, U, B, E, G, I, H, Z
       if (!cmdOrCtrl && !e.altKey) {
         if (key === 'v' || key === 'V') {
           e.preventDefault();
@@ -555,17 +775,22 @@ export function EditorPage() {
         }
         if (key === 'm' || key === 'M') {
           e.preventDefault();
-          handleSelectTool('select-rect');
+          handleSelectTool(activeToolRef.current === 'select-rect' ? 'select-ellipse' : 'select-rect');
           return;
         }
         if (key === 'l' || key === 'L') {
           e.preventDefault();
-          handleSelectTool('select-lasso');
+          handleSelectTool(activeToolRef.current === 'select-lasso' ? 'select-poly' : 'select-lasso');
           return;
         }
         if (key === 'w' || key === 'W') {
           e.preventDefault();
           handleSelectTool('select-wand');
+          return;
+        }
+        if (key === 'z' || key === 'Z') {
+          e.preventDefault();
+          handleSelectTool('zoom');
           return;
         }
         if (key === 'h' || key === 'H') {
@@ -590,7 +815,7 @@ export function EditorPage() {
         }
         if (key === 'g' || key === 'G') {
           e.preventDefault();
-          handleSelectTool('bucket');
+          handleSelectTool(activeToolRef.current === 'bucket' ? 'gradient' : 'bucket');
           return;
         }
         if (key === 'i' || key === 'I') {
@@ -679,6 +904,8 @@ export function EditorPage() {
   }, [
     ready,
     announce,
+    showToast,
+    handleCopyOrCut,
     handleSelectTool,
     handleUpdateBrushSettings,
     handleSelectAll,
@@ -688,14 +915,15 @@ export function EditorPage() {
     handleLayerViaCopy,
   ]);
 
-  // Track layer count for tab badge
+  // Track layer & history count for tab badges
   useEffect(() => {
     if (!ready || !storeRef.current) return;
-    const updateCount = (state) => {
+    const updateCounts = (state) => {
       setLayerCount(state.document.layers.length);
+      setHistoryCount(state._undoStack?.length || 0);
     };
-    updateCount(storeRef.current.getState());
-    return storeRef.current.subscribe(updateCount);
+    updateCounts(storeRef.current.getState());
+    return storeRef.current.subscribe(updateCounts);
   }, [ready]);
 
   // Listen to pixabel:toast global custom events (e.g. downscale alerts)
@@ -1028,6 +1256,23 @@ export function EditorPage() {
               <button
                 type="button"
                 role="tab"
+                id="tab-history"
+                aria-selected={sidebarTab === 'history'}
+                aria-controls="panel-history"
+                className={`editor-sidebar-tab ${sidebarTab === 'history' ? 'editor-sidebar-tab--active' : ''}`}
+                onClick={() => setSidebarTab('history')}
+                title="History & Snapshots panel"
+              >
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9" />
+                  <polyline points="12 7 12 12 15 14" />
+                </svg>
+                <span>History</span>
+                {historyCount > 0 && <span className="editor-sidebar-tab-badge">{historyCount}</span>}
+              </button>
+              <button
+                type="button"
+                role="tab"
                 id="tab-stickers"
                 aria-selected={sidebarTab === 'stickers'}
                 aria-controls="panel-stickers"
@@ -1044,6 +1289,16 @@ export function EditorPage() {
           </div>
 
           <div className="editor-sidebar-content">
+            {sidebarTab === 'history' && (
+              <div
+                id="panel-history"
+                role="tabpanel"
+                aria-labelledby="tab-history"
+                className="editor-sidebar-pane editor-sidebar-pane--full"
+              >
+                <HistoryPanel store={storeRef.current} onToast={showToast} />
+              </div>
+            )}
             {sidebarTab === 'stickers' && (
               <div
                 id="panel-stickers"

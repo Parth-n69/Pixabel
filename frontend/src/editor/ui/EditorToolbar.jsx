@@ -120,11 +120,17 @@ export function EditorToolbar({
   const [isShapeMenuOpen, setIsShapeMenuOpen] = useState(false);
   const [isSelectMenuOpen, setIsSelectMenuOpen] = useState(false);
   const [isLassoMenuOpen, setIsLassoMenuOpen] = useState(false);
+  const [isFillMenuOpen, setIsFillMenuOpen] = useState(false);
   const [isModifyMenuOpen, setIsModifyMenuOpen] = useState(false);
+  const [isGridMenuOpen, setIsGridMenuOpen] = useState(false);
+  const [gridSettings, setGridSettings] = useState(() => store.getState().gridSettings || { enabled: false, size: 32, color: '#d4af37' });
+  const [snapEnabled, setSnapEnabled] = useState(() => store.getState().snapEnabled !== false);
   const shapeMenuRef = useRef(null);
   const selectMenuRef = useRef(null);
   const lassoMenuRef = useRef(null);
+  const fillMenuRef = useRef(null);
   const modifyMenuRef = useRef(null);
+  const gridMenuRef = useRef(null);
   const [docSize, setDocSize] = useState({
     width: store.getState().document.width,
     height: store.getState().document.height,
@@ -132,7 +138,7 @@ export function EditorToolbar({
   const fileInputRef = useRef(null);
 
   useEffect(() => {
-    if (!isShapeMenuOpen && !isSelectMenuOpen && !isLassoMenuOpen && !isModifyMenuOpen) return;
+    if (!isShapeMenuOpen && !isSelectMenuOpen && !isLassoMenuOpen && !isFillMenuOpen && !isModifyMenuOpen && !isGridMenuOpen) return;
     const handleClickOutside = (e) => {
       if (shapeMenuRef.current && !shapeMenuRef.current.contains(e.target)) {
         setIsShapeMenuOpen(false);
@@ -143,13 +149,19 @@ export function EditorToolbar({
       if (lassoMenuRef.current && !lassoMenuRef.current.contains(e.target)) {
         setIsLassoMenuOpen(false);
       }
+      if (fillMenuRef.current && !fillMenuRef.current.contains(e.target)) {
+        setIsFillMenuOpen(false);
+      }
       if (modifyMenuRef.current && !modifyMenuRef.current.contains(e.target)) {
         setIsModifyMenuOpen(false);
+      }
+      if (gridMenuRef.current && !gridMenuRef.current.contains(e.target)) {
+        setIsGridMenuOpen(false);
       }
     };
     window.addEventListener('mousedown', handleClickOutside);
     return () => window.removeEventListener('mousedown', handleClickOutside);
-  }, [isShapeMenuOpen, isSelectMenuOpen, isLassoMenuOpen, isModifyMenuOpen]);
+  }, [isShapeMenuOpen, isSelectMenuOpen, isLassoMenuOpen, isFillMenuOpen, isModifyMenuOpen, isGridMenuOpen]);
 
   useEffect(() => {
     const update = (state) => {
@@ -160,6 +172,8 @@ export function EditorToolbar({
       setCanRedo((prev) => (prev === nextCanRedo ? prev : nextCanRedo));
       setHasSelection((prev) => (prev === nextHasSel ? prev : nextHasSel));
       setIsComparingSession((prev) => (prev === state.isComparingSession ? prev : state.isComparingSession));
+      setGridSettings((prev) => (prev === state.gridSettings ? prev : state.gridSettings));
+      setSnapEnabled((prev) => (prev === state.snapEnabled ? prev : state.snapEnabled));
       setDocSize((prev) => {
         if (prev.width === state.document.width && prev.height === state.document.height) {
           return prev;
@@ -258,6 +272,22 @@ export function EditorToolbar({
         >
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="14" height="14">
             <path d="M18 11V6a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v3M14 9V4a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v7M10 11V6a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v8M6 14v-2a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v6a7 7 0 0 0 7 7h4a7 7 0 0 0 7-7v-6a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          role="radio"
+          aria-checked={activeTool === 'zoom'}
+          className={`editor-btn editor-btn--icon ${activeTool === 'zoom' ? 'editor-btn--active' : ''}`}
+          onClick={() => onSelectTool?.('zoom')}
+          title="Zoom tool (Z) — Click to zoom in, Alt+Click to zoom out, drag box to zoom"
+          aria-label="Zoom tool (Z)"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="14" height="14">
+            <circle cx="11" cy="11" r="7" />
+            <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            <line x1="11" y1="8" x2="11" y2="14" />
+            <line x1="8" y1="11" x2="14" y2="11" />
           </svg>
         </button>
         {/* Marquee Selection (M): Rectangle / Ellipse */}
@@ -462,22 +492,87 @@ export function EditorToolbar({
             <path d="m5 11 9 9" />
           </svg>
         </button>
-        <button
-          type="button"
-          role="radio"
-          aria-checked={activeTool === 'bucket'}
-          className={`editor-btn editor-btn--icon ${activeTool === 'bucket' ? 'editor-btn--active' : ''}`}
-          onClick={() => onSelectTool?.('bucket')}
-          title="Paint bucket tool (G) — flood fill on paint layers"
-          aria-label="Paint bucket (G)"
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="14" height="14">
-            <path d="M19 11l-8-8-8.5 8.5a2.12 2.12 0 0 0 0 3l5 5a2.12 2.12 0 0 0 3 0L19 11z" />
-            <path d="M5 2l5 5" />
-            <path d="M2 13h15" />
-            <path d="M22 20a2 2 0 1 1-4 0c0-1.6 2-3 2-3s2 1.4 2 3z" />
-          </svg>
-        </button>
+        {/* Paint Bucket & Gradient Tool (G) */}
+        <div className="editor-toolbar__menu-wrapper" ref={fillMenuRef}>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={activeTool === 'bucket' || activeTool === 'gradient'}
+            className={`editor-btn editor-btn--icon ${
+              activeTool === 'bucket' || activeTool === 'gradient' ? 'editor-btn--active' : ''
+            }`}
+            onClick={() => {
+              if (activeTool === 'bucket' || activeTool === 'gradient') {
+                setIsFillMenuOpen((prev) => !prev);
+              } else {
+                onSelectTool?.('bucket');
+              }
+            }}
+            title={
+              activeTool === 'gradient'
+                ? 'Gradient tool (G) — drag on paint layer'
+                : 'Paint bucket tool (G) — flood fill on paint layers'
+            }
+            aria-label="Bucket / Gradient tool (G)"
+          >
+            {activeTool === 'gradient' ? (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="14" height="14">
+                <rect x="3" y="4" width="18" height="16" rx="2" />
+                <line x1="7" y1="8" x2="17" y2="16" />
+              </svg>
+            ) : (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="14" height="14">
+                <path d="M19 11l-8-8-8.5 8.5a2.12 2.12 0 0 0 0 3l5 5a2.12 2.12 0 0 0 3 0L19 11z" />
+                <path d="M5 2l5 5" />
+                <path d="M2 13h15" />
+                <path d="M22 20a2 2 0 1 1-4 0c0-1.6 2-3 2-3s2 1.4 2 3z" />
+              </svg>
+            )}
+          </button>
+          <button
+            type="button"
+            className="editor-btn props-panel__tiny-btn"
+            style={{ padding: '0 4px', height: '28px', minWidth: '14px', marginLeft: '-2px' }}
+            onClick={() => setIsFillMenuOpen((prev) => !prev)}
+            title="Choose Bucket or Gradient tool"
+            aria-label="Choose Bucket or Gradient tool"
+            aria-expanded={isFillMenuOpen}
+          >
+            <svg width="8" height="8" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M7 10l5 5 5-5z" />
+            </svg>
+          </button>
+          {isFillMenuOpen && (
+            <div className="editor-toolbar__shape-menu" role="menu">
+              <button
+                type="button"
+                role="menuitem"
+                className={`editor-toolbar__shape-item ${
+                  activeTool === 'bucket' ? 'editor-toolbar__shape-item--active' : ''
+                }`}
+                onClick={() => {
+                  onSelectTool?.('bucket');
+                  setIsFillMenuOpen(false);
+                }}
+              >
+                <span>Paint Bucket (G)</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className={`editor-toolbar__shape-item ${
+                  activeTool === 'gradient' ? 'editor-toolbar__shape-item--active' : ''
+                }`}
+                onClick={() => {
+                  onSelectTool?.('gradient');
+                  setIsFillMenuOpen(false);
+                }}
+              >
+                <span>Gradient Fill (G)</span>
+              </button>
+            </div>
+          )}
+        </div>
         <button
           type="button"
           role="radio"
@@ -643,39 +738,43 @@ export function EditorToolbar({
         </>
       )}
 
-      {/* ── Quick Bucket Options Bar (When active) ── */}
-      {activeTool === 'bucket' && bucketSettings && (
+      {/* ── Quick Bucket / Gradient Options Bar (When active) ── */}
+      {(activeTool === 'bucket' || activeTool === 'gradient') && bucketSettings && (
         <>
           <div className="editor-toolbar__separator" />
-          <div className="editor-toolbar__group" title="Paint bucket options">
+          <div className="editor-toolbar__group" title="Fill tool options">
             <span style={{ fontSize: '12px', color: 'var(--text-secondary, #a1a1aa)', fontWeight: 500 }}>
-              Bucket:
+              {activeTool === 'gradient' ? 'Gradient:' : 'Bucket:'}
             </span>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-              <span style={{ fontSize: '11px', color: 'var(--text-secondary, #a1a1aa)' }}>Tolerance</span>
-              <input
-                type="range"
-                min="0"
-                max="100"
-                value={bucketSettings.tolerance ?? 32}
-                onChange={(e) => onUpdateBucketSettings?.({ tolerance: Number(e.target.value) })}
-                style={{ width: '65px', accentColor: 'var(--accent-gold, #d4af37)', cursor: 'pointer' }}
-                title={`Tolerance: ${bucketSettings.tolerance ?? 32}`}
-              />
-              <span style={{ fontSize: '11px', minWidth: '24px', fontFamily: 'monospace' }}>
-                {bucketSettings.tolerance ?? 32}
-              </span>
-            </div>
+            {activeTool === 'bucket' && (
+              <>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                  <span style={{ fontSize: '11px', color: 'var(--text-secondary, #a1a1aa)' }}>Tolerance</span>
+                  <input
+                    type="range"
+                    min="0"
+                    max="100"
+                    value={bucketSettings.tolerance ?? 32}
+                    onChange={(e) => onUpdateBucketSettings?.({ tolerance: Number(e.target.value) })}
+                    style={{ width: '65px', accentColor: 'var(--accent-gold, #d4af37)', cursor: 'pointer' }}
+                    title={`Tolerance: ${bucketSettings.tolerance ?? 32}`}
+                  />
+                  <span style={{ fontSize: '11px', minWidth: '24px', fontFamily: 'monospace' }}>
+                    {bucketSettings.tolerance ?? 32}
+                  </span>
+                </div>
 
-            <label style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '11px', color: 'var(--text-secondary, #a1a1aa)', cursor: 'pointer', marginLeft: '6px' }}>
-              <input
-                type="checkbox"
-                checked={bucketSettings.contiguous ?? true}
-                onChange={(e) => onUpdateBucketSettings?.({ contiguous: e.target.checked })}
-                style={{ accentColor: 'var(--accent-gold, #d4af37)' }}
-              />
-              <span>Contiguous</span>
-            </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '11px', color: 'var(--text-secondary, #a1a1aa)', cursor: 'pointer', marginLeft: '6px' }}>
+                  <input
+                    type="checkbox"
+                    checked={bucketSettings.contiguous ?? true}
+                    onChange={(e) => onUpdateBucketSettings?.({ contiguous: e.target.checked })}
+                    style={{ accentColor: 'var(--accent-gold, #d4af37)' }}
+                  />
+                  <span>Contiguous</span>
+                </label>
+              </>
+            )}
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginLeft: '6px' }}>
               <input
@@ -693,6 +792,11 @@ export function EditorToolbar({
                 }}
                 title={`Fill Color: ${brushSettings?.color || '#d4af37'}`}
               />
+              {activeTool === 'gradient' && (
+                <span style={{ fontSize: '10px', color: 'var(--text-secondary, #71717a)' }}>
+                  (Drag across paint layer)
+                </span>
+              )}
             </div>
           </div>
         </>
@@ -1063,6 +1167,79 @@ export function EditorToolbar({
           title="Reset canvas size and layers to session start baseline"
         >
           Reset Size
+        </button>
+      </div>
+
+      <div className="editor-toolbar__separator" />
+
+      {/* ── Grid & Snap Controls ── */}
+      <div className="editor-toolbar__group" title="Grid overlay and smart snap guides">
+        <div className="editor-toolbar__menu-wrapper" ref={gridMenuRef}>
+          <button
+            type="button"
+            className={`editor-btn ${gridSettings.enabled ? 'editor-btn--active' : ''}`}
+            onClick={() => store.getState().setGridSettings({ enabled: !gridSettings.enabled })}
+            title="Toggle artboard grid overlay"
+            aria-pressed={gridSettings.enabled}
+          >
+            # Grid
+          </button>
+          <button
+            type="button"
+            className="editor-btn props-panel__tiny-btn"
+            style={{ padding: '0 4px', height: '28px', minWidth: '14px', marginLeft: '-2px' }}
+            onClick={() => setIsGridMenuOpen((prev) => !prev)}
+            title="Grid size & color settings"
+            aria-label="Grid settings"
+            aria-expanded={isGridMenuOpen}
+          >
+            <svg width="8" height="8" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M7 10l5 5 5-5z" />
+            </svg>
+          </button>
+          {isGridMenuOpen && (
+            <div className="editor-toolbar__shape-menu" style={{ padding: '8px 10px', minWidth: '185px', gap: '8px' }}>
+              <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11px' }}>
+                <span>Show Grid</span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(gridSettings.enabled)}
+                  onChange={(e) => store.getState().setGridSettings({ enabled: e.target.checked })}
+                />
+              </label>
+              <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11px' }}>
+                <span>Size (px)</span>
+                <input
+                  type="number"
+                  min={4}
+                  max={512}
+                  step={4}
+                  value={gridSettings.size || 32}
+                  onChange={(e) => store.getState().setGridSettings({ size: Number(e.target.value) })}
+                  style={{ width: '64px', background: 'var(--surface-2)', color: 'var(--text)', border: '1px solid var(--border)', borderRadius: '4px', padding: '2px 4px', fontSize: '11px' }}
+                />
+              </label>
+              <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11px' }}>
+                <span>Color</span>
+                <input
+                  type="color"
+                  value={gridSettings.color || '#d4af37'}
+                  onChange={(e) => store.getState().setGridSettings({ color: e.target.value })}
+                  style={{ width: '28px', height: '20px', border: 'none', background: 'transparent', cursor: 'pointer' }}
+                />
+              </label>
+            </div>
+          )}
+        </div>
+
+        <button
+          type="button"
+          className={`editor-btn ${snapEnabled ? 'editor-btn--active' : ''}`}
+          onClick={() => store.getState().setSnapEnabled(!snapEnabled)}
+          title="Snap guides to artboard & layers (Hold Alt while dragging to disable temporarily)"
+          aria-pressed={snapEnabled}
+        >
+          🧲 Snap
         </button>
       </div>
 

@@ -36,6 +36,13 @@ export function EditorCanvas({
   const antsCanvasRef = useRef(null);
   const contourSegmentsRef = useRef(new Float32Array(0));
   const selectionPreviewRef = useRef(null);
+  const snapGuidesRef = useRef([]);
+  const gradientPreviewRef = useRef(null);
+  const gridSettingsRef = useRef(store.getState().gridSettings || { enabled: false, size: 32, color: '#d4af37' });
+  const docSizeRef = useRef({
+    width: store.getState().document.width || 1024,
+    height: store.getState().document.height || 1024,
+  });
   const [isDragOver, setIsDragOver] = useState(false);
   const [isComparingSession, setIsComparingSession] = useState(false);
   const [cursorPos, setCursorPos] = useState({ x: 0, y: 0, visible: false });
@@ -126,22 +133,40 @@ export function EditorCanvas({
     }
   }, [bucketSettings]);
 
-  // ── Marching-Ants Overlay & Live Selection Preview ───────
+  // ── Marching-Ants, Grid, Snap Guides & Gradient Overlay ──
   useEffect(() => {
     let lastSelection = store.getState().selection;
     contourSegmentsRef.current = extractSelectionContourSegments(lastSelection);
+    gridSettingsRef.current = store.getState().gridSettings || gridSettingsRef.current;
+    docSizeRef.current = {
+      width: store.getState().document.width || 1024,
+      height: store.getState().document.height || 1024,
+    };
 
     const unsub = store.subscribe((state) => {
       if (state.selection !== lastSelection) {
         lastSelection = state.selection;
         contourSegmentsRef.current = extractSelectionContourSegments(lastSelection);
       }
+      gridSettingsRef.current = state.gridSettings || gridSettingsRef.current;
+      docSizeRef.current = {
+        width: state.document.width || 1024,
+        height: state.document.height || 1024,
+      };
     });
 
     const handlePreview = (e) => {
       selectionPreviewRef.current = e.detail || null;
     };
+    const handleSnapGuides = (e) => {
+      snapGuidesRef.current = Array.isArray(e.detail) ? e.detail : [];
+    };
+    const handleGradientPreview = (e) => {
+      gradientPreviewRef.current = e.detail || null;
+    };
     window.addEventListener('pixabel:selection-preview', handlePreview);
+    window.addEventListener('pixabel:snap-guides', handleSnapGuides);
+    window.addEventListener('pixabel:gradient-preview', handleGradientPreview);
 
     const reducedMotion =
       typeof window !== 'undefined' &&
@@ -167,8 +192,19 @@ export function EditorCanvas({
           ctx.clearRect(0, 0, w, h);
           const segments = contourSegmentsRef.current;
           const preview = selectionPreviewRef.current;
+          const grid = gridSettingsRef.current;
+          const guides = snapGuidesRef.current;
+          const gradPrev = gradientPreviewRef.current;
+          const { width: docW, height: docH } = docSizeRef.current;
 
-          if ((segments && segments.length > 0) || preview) {
+          const hasOverlayWork =
+            grid?.enabled ||
+            (guides && guides.length > 0) ||
+            gradPrev ||
+            (segments && segments.length > 0) ||
+            preview;
+
+          if (hasOverlayWork) {
             const vpt = fabricCanvas.viewportTransform || [1, 0, 0, 1, 0, 0];
             const z = fabricCanvas.getZoom() || 1;
             const lw = 1 / z;
@@ -177,6 +213,81 @@ export function EditorCanvas({
             ctx.save();
             ctx.setTransform(vpt[0], vpt[1], vpt[2], vpt[3], vpt[4], vpt[5]);
 
+            // 1. Document Grid (only visible viewport range for 4096px smoothness)
+            if (grid?.enabled && grid.size >= 4) {
+              const step = grid.size;
+              const viewMinX = Math.max(0, Math.floor((-vpt[4] / z) / step) * step);
+              const viewMaxX = Math.min(docW, Math.ceil(((w - vpt[4]) / z) / step) * step);
+              const viewMinY = Math.max(0, Math.floor((-vpt[5] / z) / step) * step);
+              const viewMaxY = Math.min(docH, Math.ceil(((h - vpt[5]) / z) / step) * step);
+
+              ctx.save();
+              ctx.beginPath();
+              ctx.rect(0, 0, docW, docH);
+              ctx.clip();
+
+              ctx.beginPath();
+              for (let gx = viewMinX; gx <= viewMaxX; gx += step) {
+                if (gx <= 0 || gx >= docW) continue;
+                ctx.moveTo(gx, viewMinY);
+                ctx.lineTo(gx, viewMaxY);
+              }
+              for (let gy = viewMinY; gy <= viewMaxY; gy += step) {
+                if (gy <= 0 || gy >= docH) continue;
+                ctx.moveTo(viewMinX, gy);
+                ctx.lineTo(viewMaxX, gy);
+              }
+              ctx.lineWidth = lw;
+              ctx.globalAlpha = 0.45;
+              ctx.strokeStyle = grid.color || '#d4af37';
+              ctx.setLineDash([]);
+              ctx.stroke();
+              ctx.restore();
+            }
+
+            // 2. Smart Snap Alignment Guides
+            if (guides && guides.length > 0) {
+              ctx.save();
+              ctx.lineWidth = lw;
+              ctx.setLineDash([5 / z, 3 / z]);
+              for (const g of guides) {
+                ctx.strokeStyle = g.kind === 'artboard' ? '#38bdf8' : '#ec4899';
+                ctx.beginPath();
+                if (g.axis === 'x') {
+                  ctx.moveTo(g.pos, -docH * 0.1);
+                  ctx.lineTo(g.pos, docH * 1.1);
+                } else {
+                  ctx.moveTo(-docW * 0.1, g.pos);
+                  ctx.lineTo(docW * 1.1, g.pos);
+                }
+                ctx.stroke();
+              }
+              ctx.restore();
+            }
+
+            // 3. Gradient drag vector preview
+            if (gradPrev && gradPrev.start && gradPrev.end) {
+              ctx.save();
+              ctx.beginPath();
+              ctx.moveTo(gradPrev.start.x, gradPrev.start.y);
+              ctx.lineTo(gradPrev.end.x, gradPrev.end.y);
+              ctx.lineWidth = 2 / z;
+              ctx.strokeStyle = gradPrev.color || '#d4af37';
+              ctx.setLineDash([]);
+              ctx.stroke();
+              for (const pt of [gradPrev.start, gradPrev.end]) {
+                ctx.beginPath();
+                ctx.arc(pt.x, pt.y, 4 / z, 0, Math.PI * 2);
+                ctx.fillStyle = '#ffffff';
+                ctx.fill();
+                ctx.strokeStyle = '#000000';
+                ctx.lineWidth = 1 / z;
+                ctx.stroke();
+              }
+              ctx.restore();
+            }
+
+            // 4. Marching Ants Selection
             if (segments && segments.length > 0) {
               ctx.beginPath();
               for (let i = 0; i < segments.length; i += 4) {
@@ -252,6 +363,8 @@ export function EditorCanvas({
       if (rafId) cancelAnimationFrame(rafId);
       unsub();
       window.removeEventListener('pixabel:selection-preview', handlePreview);
+      window.removeEventListener('pixabel:snap-guides', handleSnapGuides);
+      window.removeEventListener('pixabel:gradient-preview', handleGradientPreview);
     };
   }, [store]);
 
@@ -309,34 +422,6 @@ export function EditorCanvas({
       await handleFiles(e.dataTransfer.files);
     }
   };
-
-  // Paste (Ctrl+V) listener
-  useEffect(() => {
-    const handlePaste = async (e) => {
-      // Don't intercept if user is typing in an input/textarea
-      const tag = document.activeElement?.tagName?.toLowerCase();
-      if (tag === 'input' || tag === 'textarea') return;
-
-      const items = e.clipboardData?.items;
-      if (!items) return;
-
-      const imageFiles = [];
-      for (let i = 0; i < items.length; i++) {
-        if (items[i].type.startsWith('image/')) {
-          const file = items[i].getAsFile();
-          if (file) imageFiles.push(file);
-        }
-      }
-
-      if (imageFiles.length > 0) {
-        e.preventDefault();
-        await handleFiles(imageFiles);
-      }
-    };
-
-    window.addEventListener('paste', handlePaste);
-    return () => window.removeEventListener('paste', handlePaste);
-  }, [handleFiles]);
 
   // Set document preset
   const handleSetPreset = (w, h) => {
